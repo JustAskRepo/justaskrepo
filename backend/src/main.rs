@@ -75,6 +75,7 @@ async fn main() -> Result<()> {
     //    an empty Vec from a module that listens to nothing costs nothing.
     let subscriptions: Vec<_> = [
         modules::auth::subscribe(&ctx).await,
+        modules::chat::subscribe(&ctx).await,
         modules::installations::subscribe(&ctx).await,
         modules::indexing::subscribe(&ctx).await,
         modules::webhooks::subscribe(&ctx).await,

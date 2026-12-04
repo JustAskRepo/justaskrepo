@@ -16,11 +16,11 @@ frontend/
     page.tsx                         # marketing landing ("/") — static
     (auth)/login/page.tsx            # GitHub OAuth entry — static
     dashboard/page.tsx               # "use client": the app — one conversation (Axum's post-login redirect)
-  components/                        # dumb, reusable presentational components
+  components/                        # dumb, reusable presentational components (markdown.tsx renders answers)
   features/                          # feature-scoped UI + logic
     agent/                           # thread, prompt bar, reply blocks, intent → action
     repos/{useRepos.ts,status.ts,RepoStatusBadge.tsx}
-    chat/useChatSocket.ts            # SSE transport scaffold, unused until chat is live
+    chat/stream.ts                   # reads one answer off its SSE stream (EventSource)
   lib/                               # client-only helpers
     api-client.ts                    # typed fetch -> Axum /api/*, + auth URLs
     format.ts

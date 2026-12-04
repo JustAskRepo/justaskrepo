@@ -106,7 +106,7 @@ Neither is a home for `utils`. Anything that fits neither belongs inside a modul
 | `auth` | User identity, sessions, GitHub tokens | `UserAuthenticatedEvent`, `UserSessionsRevokedEvent` | `RepoUninstalledEvent` (revoke sessions on uninstall) |
 | `installations` | GitHub App installations, per-user repository access, installation tokens | `RepoInstalledEvent`, `RepoUninstalledEvent` | — (called by the composition root, ADR-009) |
 | `indexing` | Index jobs, live index per repository, chunks and vectors in Qdrant (ADR-010) | `RepoIndexedEvent`, `IndexingFailedEvent` | `RepoInstalledEvent` (queue a job), `RepoUninstalledEvent` (purge) |
-| `chat` | Conversations, messages, RAG context assembly | `ConversationCreatedEvent` | `RepoIndexedEvent` |
+| `chat` | Conversations, messages, prompt assembly, Gemini generation (ADR-011) | `ConversationCreatedEvent` | `RepoUninstalledEvent` (delete that user's conversations about the installation) |
 | `webhooks` | Raw webhook parsing, HMAC verification, dispatch | — | — (routes to other modules, ADR-004) |
 
 > This table is the design, not the build state. `auth` is complete and emits both of its
@@ -115,7 +115,10 @@ Neither is a home for `utils`. Anything that fits neither belongs inside a modul
 > for repository I/O, and now publishes both of its events from the webhook path.
 > `webhooks` exists and dispatches the `installation` and `installation_repositories`
 > families. `indexing` runs jobs end to end — tarball fetch, Tree-sitter chunking, Gemini
-> embeddings, Qdrant — from in-process workers (ADR-010). `chat` does not exist.
+> embeddings, Qdrant — from in-process workers (ADR-010), and answers `SearchCodeQuery`.
+> `chat` stores conversations and streams grounded answers over SSE; the stream route
+> composes `chat`, `installations` and `indexing` (ADR-011). Nothing subscribes to
+> `ConversationCreatedEvent` yet.
 >
 > Two consequences worth naming. `GetInstallationTokenQuery` is the one handler with no
 > route behind it — `indexing`'s worker calls it to read repositories. And `GET
@@ -358,7 +361,7 @@ hypotheticals:
         │           ▼
         │    [RepoIndexedEvent] → EventBus
         │           │
-        │           └──▶ [ChatModule: creates default conversation]
+        │           └──▶ (no listener yet — chat answers from whatever index is live)
         │
         └──▶ [WebhooksModule: logs the indexing job start]
 ```
@@ -477,6 +480,7 @@ Run with `cargo test --test architecture`. Fails CI if violated. These are **sou
 | [ADR-008](ADR/ADR-008-session-authentication.md) | Opaque Valkey Sessions for GitHub App Authentication | Accepted |
 | [ADR-009](ADR/ADR-009-installation-authorization.md) | Repository Authorization from Login-Time Reconciliation | Accepted |
 | [ADR-010](ADR/ADR-010-indexing-pipeline.md) | Indexing Jobs in Postgres, Tarball Fetch, Generation-Swapped Vectors | Accepted |
+| [ADR-011](ADR/ADR-011-chat-retrieval-and-streaming.md) | Chat Retrieval Composed at the Route, Detached Generation, Uninstall Purge | Accepted |
 
 ---
 

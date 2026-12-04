@@ -13,7 +13,9 @@ use tokio::task::JoinHandle;
 
 use crate::modules::indexing::application::commands::{index_repo, purge_installation_index};
 use crate::modules::indexing::application::events::{on_repo_installed, on_repo_uninstalled};
-use crate::modules::indexing::application::queries::{get_index_status, list_index_statuses};
+use crate::modules::indexing::application::queries::{
+    get_index_status, list_index_statuses, search_code,
+};
 use crate::modules::indexing::application::worker;
 use crate::modules::installations::{RepoInstalledEvent, RepoUninstalledEvent};
 use crate::{
@@ -173,4 +175,49 @@ pub async fn handle_list_index_statuses(
     ctx: &AppContext,
 ) -> Result<Vec<IndexStatusResponse>, AppError> {
     list_index_statuses::run(query, &ctx.db).await
+}
+
+// handle_search_code─────────────────────────────────────────────────────────
+/// The chunks of code most relevant to `text`, across the live index of each
+/// repository asked about.
+///
+/// **It performs no authorization**, like every query here: the caller has
+/// checked the user may read each repository. A repository without a live
+/// index is listed in `unindexed` instead of failing the search.
+#[derive(Debug)]
+pub struct SearchCodeQuery {
+    pub repository_ids: Vec<RepositoryId>,
+    pub text: String,
+    /// Clamped to 1–50.
+    pub limit: usize,
+}
+
+/// One chunk, with the commit it was read at so a citation can link to the
+/// exact lines.
+#[derive(Debug, Clone)]
+pub struct CodeMatchResponse {
+    pub repository_id: RepositoryId,
+    pub commit_sha: String,
+    pub path: String,
+    pub language: String,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub text: String,
+    /// Cosine similarity; higher is closer.
+    pub score: f32,
+}
+
+#[derive(Debug)]
+pub struct SearchCodeResponse {
+    /// Best first.
+    pub matches: Vec<CodeMatchResponse>,
+    pub unindexed: Vec<RepositoryId>,
+}
+
+#[tracing::instrument(skip(ctx))]
+pub async fn handle_search_code(
+    query: SearchCodeQuery,
+    ctx: &AppContext,
+) -> Result<SearchCodeResponse, AppError> {
+    search_code::run(query, &ctx.db, &ctx.indexing).await
 }

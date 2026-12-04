@@ -9,8 +9,8 @@
 // A module may not.
 
 pub mod auth;
+pub mod chat;
 pub mod health;
 pub mod installations;
 pub mod repositories;
 pub mod webhooks;
-// TODO: chat.rs — as the module lands.

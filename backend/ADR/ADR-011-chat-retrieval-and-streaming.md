@@ -1,0 +1,111 @@
+# ADR-011: Chat Retrieval Composed at the Route, Detached Generation, Uninstall Purge
+
+**Date:** 2026-12-04
+**Status:** Accepted
+**Deciders:** Arya Sharma
+
+---
+
+## Context
+
+`chat` answers questions about repositories. Each answer runs the same steps: find the
+relevant code, ask Gemini to answer from it, stream the answer to the browser, and keep it.
+The code lives in `indexing`, access rules in `installations`, and conversations in `chat`.
+The streaming transport is already settled: SSE on an ordinary cookie-authenticated `GET`
+(ADR-008 §7).
+
+Four questions had real alternatives.
+
+## Decision
+
+**1. Retrieval is composed in the route, not called by `chat`.**
+
+The stream route asks `chat` what to search (`GetReplyContextQuery`), asks
+`installations` which of those repositories the user can still read, searches them through
+`indexing`'s `SearchCodeQuery`, and passes the matches into `StreamReplyCommand` as plain
+`ReplySource` values. `chat` never names `indexing` or `installations`.
+`SearchCodeQuery` is new public surface on `indexing`. Like its other queries it does no
+authorization: it embeds the text as a retrieval query, filters each repository to its live
+generation (ADR-010 §4), and reports repositories with no index as `unindexed` rather than
+failing.
+
+**2. Asking and answering are two requests; generation is detached from both.**
+
+`POST /api/chat/messages` stores the question and an empty `pending` answer and returns at
+once with the answer's stream URL. `GET /api/chat/messages/{id}/stream` claims the answer
+(`pending` → `streaming`, one row update, so two tabs cannot both generate it), then spawns
+the generation. The request only reads from a channel. A client that disconnects does not
+cancel the answer: it is stored when it completes.
+
+Streaming an answer that is already `complete` or `failed` replays it from the row. An
+answer left `pending` or `streaming` for three minutes is presumed abandoned. A new
+question fails it, and a stream request may take it over.
+
+**3. Conversations fix their repositories at creation and record the installation each
+was read through.**
+
+`conversation_repositories (conversation_id, repository_id, installation_id, full_name)`.
+A follow-up searches the same set. Asking about a different set starts a new conversation.
+
+**4. Uninstall deletes the user's conversations about that installation.**
+
+`chat` subscribes to `RepoUninstalledEvent`, which arrives once per affected user. It
+deletes that user's conversations that include any repository read through the
+installation. Stored citations hold paths and line numbers, not code. Answers, however,
+quote code.
+
+## Rationale
+
+**Composition over a cross-module query (1).** ADR-009 §5 already lets `indexing` call
+`installations`' token query from inside a module, so `chat` calling `SearchCodeQuery` was
+available. It was declined for three reasons:
+
+- **Authorization stays in one place.** The route must ask `installations` about access on
+  every answer anyway, because a conversation can outlive a grant. Once the route holds
+  that list, letting it run the search costs nothing.
+- **`chat` can be tested without Qdrant or embeddings.** Its input is a list of sources.
+- **Retrieval can change without touching `chat`.** Hybrid search, re-ranking, or a second
+  index are all swaps in what the route passes in.
+
+**Two requests (2)** because `EventSource` can only `GET`, and a `GET` must not create the
+question. The `POST` is covered by the session layer's Origin check.
+
+**Detached generation (2).** If generation ran inside the request, closing the tab would
+leave a half-written answer that every later stream request found `streaming` and could
+not finish. Detached, the answer always reaches a final state, and what the user missed
+can be read back. The claim is a single conditional `UPDATE`, which is the same
+database-decides pattern ADR-010 §2 uses for jobs.
+
+**Fixed repositories (3).** A follow-up ("and where is that called?") only makes sense
+against the same code. Letting the set drift mid-conversation would make earlier citations
+point into repositories the current question cannot see. Recording `installation_id` is
+what makes decision 4 a single indexed query, rather than a call back into
+`installations` from an event handler.
+
+**Per-user purge (4)** because the event is per user, and in an organization one member
+losing access says nothing about another member's conversations.
+
+## Consequences
+
+- **Positive:** `chat` has no dependency on another module and no knowledge of Qdrant or
+  embeddings.
+- **Positive:** A closed tab never loses an answer or wedges a conversation.
+- **Positive:** Access is rechecked on every answer, not only when the conversation
+  started.
+- **Negative:** The route holds the most orchestration of any route in the crate: three
+  modules and a fallback that fails the answer when a search fails.
+- **Negative:** Unlike progress, answers are not streamed through Valkey, so a reconnect
+  during generation is refused (`409`) rather than resumed mid-answer. The client reads the
+  finished answer back from the conversation.
+- **Mitigation:** The `409` window is one answer long (seconds), and the frontend closes
+  the `EventSource` on any error rather than letting it retry into that window.
+
+## Review Trigger
+
+- `chat` or `indexing` moves out of the process (ARCHITECTURE.md §10). Decision 1 becomes
+  an HTTP call from the route, and decision 2 needs a shared channel (Valkey streams) so
+  any instance can serve a reconnect.
+- Agentic answers (tool calls that search more than once per answer) arrive. Retrieval
+  then has to move inside the generation loop, which revisits decision 1.
+- Multi-instance deployment, where the instance holding the channel is not the one a
+  reconnect reaches.

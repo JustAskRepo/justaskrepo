@@ -76,6 +76,14 @@ export function parseIntent(
 
   if (/^(refresh|sync|reload)\b/.test(t)) return { kind: "refresh" };
 
+  if (/^(new (chat|conversation|thread)|start (over|fresh)|clear|reset)\b/.test(t)) return { kind: "newChat" };
+
+  if (
+    /^(show |list |open )?(my )?(chat )?(history|conversations|chats|past (chats|conversations|questions)|previous (chats|conversations|questions))\b/.test(t)
+  ) {
+    return { kind: "history" };
+  }
+
   if (/^(please\s+)?(re-?index|index|rebuild|re-?run)\b/.test(t) || /\bre-?index\b/.test(t)) {
     const repoIds =
       /\b(all|everything|every repo)\b/.test(t)
@@ -93,5 +101,5 @@ export function parseIntent(
     return { kind: "list", filter: filter ?? "all" };
   }
 
-  return { kind: "ask", repoId: target[0] ?? null, question: text.trim() };
+  return { kind: "ask", repoIds: target, question: text.trim() };
 }

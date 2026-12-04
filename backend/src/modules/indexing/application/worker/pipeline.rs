@@ -12,7 +12,7 @@ use crate::{
 
 use crate::modules::indexing::domain::chunk::Chunk;
 use crate::modules::indexing::domain::job::{FailureReason, JobStage};
-use crate::modules::indexing::infrastructure::gemini_embedder::{Embedder, MAX_BATCH};
+use crate::modules::indexing::infrastructure::gemini_embedder::{Embedder, MAX_BATCH, TaskType};
 use crate::modules::indexing::infrastructure::job_repository::{self, JobRecord};
 use crate::modules::indexing::infrastructure::vector_store::{self, Generation};
 use crate::modules::indexing::infrastructure::{code_chunker, github_source, progress_store};
@@ -131,7 +131,7 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
 
         let inputs: Vec<String> = batch.iter().map(Chunk::embedding_input).collect();
         let vectors = embedder
-            .embed(&inputs)
+            .embed(&inputs, TaskType::Document)
             .await
             .map_err(because(FailureReason::EmbeddingUnavailable))?;
         vector_store::upsert(

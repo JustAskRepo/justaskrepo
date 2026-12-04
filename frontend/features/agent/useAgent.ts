@@ -1,14 +1,23 @@
 "use client";
 
-import { useCallback, useReducer, useState } from "react";
-import { ApiError, startIndexing } from "@/lib/api-client";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import {
+  ApiError,
+  getConversation,
+  listConversations,
+  sendChatMessage,
+  startIndexing,
+} from "@/lib/api-client";
+import { openReplyStream } from "@/features/chat/stream";
 import { describeError } from "@/lib/errors";
 import { matchesFilter, parseIntent } from "@/features/agent/intents";
 import type { Block, Intent, Turn } from "@/features/agent/types";
-import type { RepoSummary } from "@/types/api";
+import type { ChatFrame, ConversationDetail, RepoSummary } from "@/types/api";
 
 type Action =
   | { type: "push"; turn: Turn }
+  | { type: "replace"; turns: Turn[] }
+  | { type: "frame"; id: string; frame: ChatFrame }
   | { type: "settle"; id: string; blocks: Block[] }
   | { type: "decide"; id: string; index: number; state: "accepted" | "declined" };
 
@@ -16,6 +25,14 @@ function reducer(turns: Turn[], action: Action): Turn[] {
   switch (action.type) {
     case "push":
       return [...turns, action.turn];
+    case "replace":
+      return action.turns;
+    case "frame":
+      return turns.map((t) =>
+        t.id === action.id && t.role === "agent"
+          ? { ...t, busy: false, blocks: t.blocks.map((b) => (b.type === "answer" ? applyFrame(b, action.frame) : b)) }
+          : t,
+      );
     case "settle":
       return turns.map((t) =>
         t.id === action.id && t.role === "agent" ? { ...t, blocks: action.blocks, busy: false } : t,
@@ -34,8 +51,51 @@ function reducer(turns: Turn[], action: Action): Turn[] {
   }
 }
 
+type AnswerBlock = Extract<Block, { type: "answer" }>;
+
+/** Folds one stream frame into the answer it belongs to. */
+function applyFrame(answer: AnswerBlock, frame: ChatFrame): AnswerBlock {
+  switch (frame.type) {
+    case "sources":
+      return { ...answer, citations: frame.citations };
+    case "token":
+      return { ...answer, state: "streaming", text: answer.text + frame.delta };
+    case "done":
+      return { ...answer, state: "done" };
+    case "error":
+      return { ...answer, state: "failed", error: frame.message };
+  }
+}
+
+/** A stored conversation as thread turns, so it reads like it was just asked. */
+function toTurns(conversation: ConversationDetail): Turn[] {
+  const single = conversation.repositories.length === 1 ? conversation.repositories[0].repository_id : null;
+  return conversation.messages.map((m): Turn =>
+    m.role === "user"
+      ? { id: nextId(), role: "user", text: m.content, repoId: single }
+      : {
+          id: nextId(),
+          role: "agent",
+          busy: false,
+          blocks: [
+            {
+              type: "answer",
+              text: m.content,
+              citations: m.citations,
+              state: m.status === "complete" ? "done" : m.status === "failed" ? "failed" : "streaming",
+              error:
+                m.error ??
+                (m.status === "pending" || m.status === "streaming" ? "Still being written. Open it again in a moment." : undefined),
+            },
+          ],
+        },
+  );
+}
+
+const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+
 const HELP =
-  "Tell me what you want in plain words. I can list your repositories and how current each index is, queue indexing, and add repositories through GitHub. Mention a repository with @ to focus on it.";
+  "Ask anything about your code: mention a repository with @ and I'll answer from its index, with links to the exact lines. I can also list your repositories and how current each index is, queue indexing, add repositories through GitHub, show your past conversations (\"history\"), and start a fresh one (\"new chat\").";
 
 let seq = 0;
 const nextId = () => `t${++seq}`;
@@ -53,6 +113,57 @@ export interface AgentDeps {
 export function useAgent({ repos, reposError, refresh }: AgentDeps) {
   const [turns, dispatch] = useReducer(reducer, []);
   const [contextRepoId, setContextRepoId] = useState<string | null>(null);
+  const conversation = useRef<{ id: string; repoIds: string[] } | null>(null);
+  const streams = useRef(new Set<() => void>());
+
+  useEffect(() => {
+    const open = streams.current;
+    return () => open.forEach((close) => close());
+  }, []);
+
+  /** Sends the question, then streams the answer into turn `id`. */
+  const ask = useCallback(
+    async (id: string, intent: Extract<Intent, { kind: "ask" }>, all: RepoSummary[]): Promise<Block[] | null> => {
+      const current = conversation.current;
+      const repoIds = intent.repoIds.length > 0 ? intent.repoIds : (current?.repoIds ?? []);
+      if (repoIds.length === 0) {
+        return [text("Which repository is this about? Type @ to pick one.")];
+      }
+      const known = repoIds.filter((rid) => all.some((r) => r.repository_id === rid));
+      if (known.length === 0) {
+        return [text("That repository isn't connected anymore. Say \"list\" to see the ones that are.")];
+      }
+
+      const continuing = current !== null && sameSet(current.repoIds, known);
+      let sent;
+      try {
+        sent = await sendChatMessage({
+          conversationId: continuing ? current.id : null,
+          repositoryIds: known,
+          content: intent.question,
+        });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          return [text("I'm still answering your last question. Give it a moment.")];
+        }
+        throw err;
+      }
+      conversation.current = { id: sent.conversation_id, repoIds: known };
+
+      dispatch({
+        type: "settle",
+        id,
+        blocks: [{ type: "answer", text: "", citations: [], state: "waiting" }],
+      });
+      const close = openReplyStream(sent.stream_url, (frame) => {
+        dispatch({ type: "frame", id, frame });
+        if (frame.type === "done" || frame.type === "error") streams.current.delete(close);
+      });
+      streams.current.add(close);
+      return null;
+    },
+    [],
+  );
 
   const respond = useCallback(
     async (intent: Intent, all: RepoSummary[]): Promise<Block[]> => {
@@ -82,10 +193,16 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
         case "status":
           return [{ type: "repos", repoIds: intent.repoIds }];
         case "ask":
-          if (!intent.repoId) {
-            return [text("Which repository is this about? Type @ to pick one.")];
-          }
-          return [{ type: "unanswered", repoId: intent.repoId, question: intent.question }];
+          return [];
+        case "newChat":
+          conversation.current = null;
+          return [text("Fresh conversation. What do you want to know?")];
+        case "history": {
+          const items = await listConversations(15);
+          return items.length === 0
+            ? [text("No conversations yet. Mention a repository with @ and ask a question.")]
+            : [text("Your recent conversations. Pick one to pick it back up:"), { type: "conversations", items }];
+        }
         case "index": {
           const targets = byId(intent.repoIds);
           if (targets.length === 0) {
@@ -129,7 +246,7 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
       const id = nextId();
       dispatch({ type: "push", turn: { id, role: "agent", blocks: [], busy: true } });
 
-      let blocks: Block[];
+      let blocks: Block[] | null;
       if (!repos) {
         blocks =
           reposError && describeError(reposError).kind === "auth"
@@ -139,15 +256,33 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
               : [text("Still loading your repositories. Try again in a moment.")];
       } else {
         try {
-          blocks = await respond(intent, repos);
+          blocks = intent.kind === "ask" ? await ask(id, intent, repos) : await respond(intent, repos);
         } catch (err) {
           blocks = [{ type: "error", error: describeError(err) }];
         }
       }
-      dispatch({ type: "settle", id, blocks });
+      if (blocks) dispatch({ type: "settle", id, blocks });
     },
-    [repos, reposError, respond],
+    [repos, reposError, respond, ask],
   );
+
+  const openConversation = useCallback(async (conversationId: string) => {
+    try {
+      const detail = await getConversation(conversationId);
+      const repoIds = detail.repositories.map((r) => r.repository_id);
+      conversation.current = { id: detail.id, repoIds };
+      setContextRepoId(repoIds.length === 1 ? repoIds[0] : null);
+      dispatch({
+        type: "replace",
+        turns: [
+          { id: nextId(), role: "agent", busy: false, blocks: [text(`Back in “${detail.title}”. Ask a follow-up, or say “new chat” to start over.`)] },
+          ...toTurns(detail),
+        ],
+      });
+    } catch (err) {
+      dispatch({ type: "push", turn: { id: nextId(), role: "agent", busy: false, blocks: [{ type: "error", error: describeError(err) }] } });
+    }
+  }, []);
 
   const submit = useCallback(
     (raw: string) => {
@@ -156,7 +291,7 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
       dispatch({ type: "push", turn: { id: nextId(), role: "user", text: prompt, repoId: contextRepoId } });
       const intent = parseIntent(prompt, repos ?? [], contextRepoId);
       const focus =
-        intent.kind === "ask" ? intent.repoId : "repoIds" in intent && intent.repoIds.length === 1 ? intent.repoIds[0] : null;
+        "repoIds" in intent && intent.repoIds.length === 1 ? intent.repoIds[0] : null;
       if (focus) setContextRepoId(focus);
       void run(intent);
     },
@@ -171,5 +306,5 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
     [run],
   );
 
-  return { turns, submit, decide, contextRepoId, setContextRepoId };
+  return { turns, submit, decide, openConversation, contextRepoId, setContextRepoId };
 }

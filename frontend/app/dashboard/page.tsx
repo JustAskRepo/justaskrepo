@@ -18,7 +18,7 @@ import AccountOrb from "@/features/session/AccountOrb";
  */
 export default function DashboardPage() {
   const { repos, error, refresh } = useRepos();
-  const { turns, submit, decide, contextRepoId, setContextRepoId } = useAgent({
+  const { turns, submit, decide, openConversation, contextRepoId, setContextRepoId } = useAgent({
     repos,
     reposError: error,
     refresh,
@@ -37,7 +37,7 @@ export default function DashboardPage() {
           {turns.length === 0 ? (
             <Welcome repos={repos} error={error} onSuggest={submit} />
           ) : (
-            <Thread turns={turns} repos={repos ?? []} onPick={setContextRepoId} onDecide={decide} />
+            <Thread turns={turns} repos={repos ?? []} onPick={setContextRepoId} onDecide={decide} onOpenConversation={openConversation} />
           )}
         </div>
       </main>

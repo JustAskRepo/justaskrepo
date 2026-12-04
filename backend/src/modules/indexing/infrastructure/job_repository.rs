@@ -376,3 +376,27 @@ pub(in crate::modules::indexing) async fn purge_installation(
     tx.commit().await.map_err(AppError::internal)?;
     Ok(removed.rows_affected())
 }
+
+/// The live generation of each repository that has one. Retrieval filters on
+/// these job ids, so a half-written re-index is never searched.
+pub(in crate::modules::indexing) async fn current_generations(
+    repository_ids: &[i64],
+    db: &PgPool,
+) -> Result<Vec<(RepositoryId, IndexJobId)>, AppError> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT repository_id, current_job_id
+        FROM repository_index
+        WHERE repository_id = ANY($1)
+        "#,
+        repository_ids
+    )
+    .fetch_all(db)
+    .await
+    .map_err(AppError::internal)?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| (RepositoryId(r.repository_id), IndexJobId(r.current_job_id)))
+        .collect())
+}

@@ -4,7 +4,8 @@
 
 use qdrant_client::qdrant::{
     Condition, CreateCollectionBuilder, CreateFieldIndexCollectionBuilder, DeletePointsBuilder,
-    Distance, FieldType, Filter, PointStruct, UpsertPointsBuilder, VectorParamsBuilder,
+    Distance, FieldType, Filter, PointStruct, QueryPointsBuilder, ScoredPoint, UpsertPointsBuilder,
+    VectorParamsBuilder,
 };
 use qdrant_client::{Payload, Qdrant};
 use serde_json::json;
@@ -148,6 +149,65 @@ pub(in crate::modules::indexing) async fn delete_installation(
         Filter::must([Condition::matches("installation_id", installation_id.0)]),
     )
     .await
+}
+
+pub(in crate::modules::indexing) struct CodeMatch {
+    pub(in crate::modules::indexing) repository_id: RepositoryId,
+    pub(in crate::modules::indexing) commit_sha: String,
+    pub(in crate::modules::indexing) path: String,
+    pub(in crate::modules::indexing) language: String,
+    pub(in crate::modules::indexing) start_line: u32,
+    pub(in crate::modules::indexing) end_line: u32,
+    pub(in crate::modules::indexing) text: String,
+    pub(in crate::modules::indexing) score: f32,
+}
+
+/// Nearest chunks across several repositories, each restricted to its live
+/// generation. A repository's points from any other job are invisible here.
+pub(in crate::modules::indexing) async fn search(
+    qdrant: &Qdrant,
+    collection: &str,
+    vector: Vec<f32>,
+    generations: &[(RepositoryId, IndexJobId)],
+    limit: u64,
+) -> Result<Vec<CodeMatch>, AppError> {
+    let live = generations.iter().map(|(repository_id, job_id)| {
+        Condition::from(Filter::must([
+            Condition::matches("repository_id", repository_id.0),
+            Condition::matches("job_id", job_id.to_string()),
+        ]))
+    });
+
+    let found = qdrant
+        .query(
+            QueryPointsBuilder::new(collection)
+                .query(vector)
+                .filter(Filter::should(live))
+                .limit(limit)
+                .with_payload(true),
+        )
+        .await
+        .map_err(unavailable)?;
+
+    Ok(found.result.into_iter().filter_map(code_match).collect())
+}
+
+/// `None` for a point missing the fields every upsert writes — a point some
+/// other writer put in the collection, which is skipped rather than failing
+/// the search.
+fn code_match(point: ScoredPoint) -> Option<CodeMatch> {
+    let text = |key: &str| point.try_get(key)?.as_str().cloned();
+    let line = |key: &str| u32::try_from(point.try_get(key)?.as_integer()?).ok();
+    Some(CodeMatch {
+        repository_id: RepositoryId(point.try_get("repository_id")?.as_integer()?),
+        commit_sha: text("commit_sha")?,
+        path: text("path")?,
+        language: text("language")?,
+        start_line: line("start_line")?,
+        end_line: line("end_line")?,
+        text: text("text")?,
+        score: point.score,
+    })
 }
 
 async fn delete(qdrant: &Qdrant, collection: &str, filter: Filter) -> Result<(), AppError> {

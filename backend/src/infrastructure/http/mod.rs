@@ -44,6 +44,7 @@ pub fn router(ctx: AppContext) -> Router {
     let protected = routes::auth::protected_routes()
         .merge(routes::installations::protected_routes())
         .merge(routes::repositories::protected_routes())
+        .merge(routes::chat::protected_routes())
         .route_layer(from_fn_with_state(ctx.clone(), middleware::require_session));
 
     Router::new()

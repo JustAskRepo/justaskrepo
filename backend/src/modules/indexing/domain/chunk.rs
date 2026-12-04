@@ -225,8 +225,11 @@ pub(crate) fn pack(lines: &[&str], spans: &[Span]) -> Vec<Span> {
     let mut packed: Vec<Span> = Vec::new();
     for span in covered.into_iter().flat_map(|s| split(s, &line_len)) {
         match packed.last_mut() {
+            // Either side being small is enough: a short tail after a large
+            // definition is as poor a retrieval unit as a short head before one.
             Some(last)
-                if size(*last) < MIN_CHUNK_CHARS && size(*last) + size(span) <= MAX_CHUNK_CHARS =>
+                if (size(*last) < MIN_CHUNK_CHARS || size(span) < MIN_CHUNK_CHARS)
+                    && size(*last) + size(span) <= MAX_CHUNK_CHARS =>
             {
                 last.end_line = span.end_line;
             }
@@ -302,6 +305,30 @@ mod tests {
         for pair in packed.windows(2) {
             assert_eq!(pair[0].end_line + 1, pair[1].start_line);
         }
+    }
+
+    #[test]
+    fn a_small_tail_joins_the_chunk_before_it() {
+        let source: Vec<String> = (1..=40).map(|_| "z".repeat(60)).collect();
+        let lines: Vec<&str> = source.iter().map(String::as_str).collect();
+        let spans = [
+            Span {
+                start_line: 1,
+                end_line: 38,
+            },
+            Span {
+                start_line: 39,
+                end_line: 40,
+            },
+        ];
+
+        assert_eq!(
+            pack(&lines, &spans),
+            vec![Span {
+                start_line: 1,
+                end_line: 40
+            }]
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import type { IndexStatus } from "@/types/api";
+import type { ChatCitation, ConversationSummary, IndexStatus } from "@/types/api";
 import type { FriendlyError } from "@/lib/errors";
 
 export type RepoFilter = IndexStatus | "attention" | "all";
@@ -14,7 +14,9 @@ export type Intent =
   | { kind: "index"; repoIds: string[]; confirmed: boolean }
   | { kind: "install" }
   | { kind: "refresh" }
-  | { kind: "ask"; repoId: string | null; question: string }
+  | { kind: "ask"; repoIds: string[]; question: string }
+  | { kind: "newChat" }
+  | { kind: "history" }
   | { kind: "help" };
 
 /**
@@ -29,7 +31,11 @@ export type Block =
   | { type: "confirm"; prompt: string; repoIds: string[]; state: "pending" | "accepted" | "declined" }
   | { type: "connect"; target: "signin" | "install" }
   | { type: "error"; error: FriendlyError }
-  | { type: "unanswered"; repoId: string; question: string };
+  | { type: "answer"; text: string; citations: ChatCitation[]; state: AnswerState; error?: string }
+  | { type: "conversations"; items: ConversationSummary[] };
+
+/** `waiting` until the first token, `streaming` while text arrives. */
+export type AnswerState = "waiting" | "streaming" | "done" | "failed";
 
 export type Turn =
   | { id: string; role: "user"; text: string; repoId: string | null }

@@ -11,6 +11,7 @@ function suggestionsFor(repos: RepoSummary[]): string[] {
   out.push("Which repos need attention?");
   const indexed = repos.find((r) => r.current_index_status === "indexed");
   if (indexed) out.push(`How is @${indexed.name} structured?`);
+  out.push("Show my conversations");
   out.push("Add a repository");
   return out;
 }

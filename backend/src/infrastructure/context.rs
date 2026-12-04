@@ -123,9 +123,51 @@ fn grpc_url(raw: &str) -> anyhow::Result<String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
+/// Config and the HTTP client for `chat`. The client has no overall timeout —
+/// an answer streams for as long as it streams — only a limit on silence.
+pub struct ChatContext {
+    pub http: reqwest::Client,
+    pub gemini_api_key: SecretString,
+    pub model: String,
+    pub thinking_level: Option<String>,
+    pub history_messages: usize,
+    pub max_sources: usize,
+    pub max_question_chars: usize,
+}
+
+impl std::fmt::Debug for ChatContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatContext")
+            .field("model", &self.model)
+            .field("history_messages", &self.history_messages)
+            .field("max_sources", &self.max_sources)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ChatContext {
+    fn new(config: &AppConfig) -> anyhow::Result<Self> {
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .read_timeout(Duration::from_secs(60))
+            .user_agent("justaskrepo/0.1")
+            .build()?;
+        Ok(Self {
+            http,
+            gemini_api_key: config.gemini.api_key.clone(),
+            model: config.gemini.chat_model.clone(),
+            thinking_level: config.gemini.chat_thinking_level.clone(),
+            history_messages: config.chat.history_messages,
+            max_sources: config.chat.max_sources,
+            max_question_chars: config.chat.max_question_chars,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct RateLimits {
     pub auth: RateLimitPolicy,
+    pub chat: RateLimitPolicy,
 }
 
 #[derive(Clone)]
@@ -134,6 +176,7 @@ pub struct AppContext {
     pub installations: Arc<InstallationsContext>,
     pub webhooks: Arc<WebhooksContext>,
     pub indexing: Arc<IndexingContext>,
+    pub chat: Arc<ChatContext>,
     pub public_origin: Arc<str>,
     pub rate_limits: RateLimits,
     pub trusted_proxy_hops: u8,
@@ -152,6 +195,7 @@ impl AppContext {
         let installations = Arc::new(InstallationsContext::from(config));
         let webhooks = Arc::new(WebhooksContext::from(config));
         let indexing = Arc::new(IndexingContext::new(config)?);
+        let chat = Arc::new(ChatContext::new(config)?);
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .connect_timeout(Duration::from_secs(3))
@@ -162,6 +206,7 @@ impl AppContext {
             installations,
             webhooks,
             indexing,
+            chat,
             public_origin: Arc::from(config.server.public_origin.as_str()),
             rate_limits: RateLimits::from(&config.rate_limit),
             trusted_proxy_hops: config.server.trusted_proxy_hops,
@@ -180,6 +225,11 @@ impl From<&RateLimitConfig> for RateLimits {
                 name: "auth",
                 max_requests: config.auth_max_requests,
                 window: config.auth_window,
+            },
+            chat: RateLimitPolicy {
+                name: "chat",
+                max_requests: config.chat_max_requests,
+                window: config.chat_window,
             },
         }
     }

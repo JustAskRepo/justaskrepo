@@ -20,10 +20,12 @@ export default function Thread({
   repos,
   onPick,
   onDecide,
+  onOpenConversation,
 }: {
   turns: Turn[];
   repos: RepoSummary[];
   onPick: (repoId: string) => void;
+  onOpenConversation: (id: string) => void;
   onDecide: (turnId: string, index: number, repoIds: string[], accept: boolean) => void;
 }) {
   const endRef = useRef<HTMLLIElement>(null);
@@ -56,6 +58,7 @@ export default function Thread({
                   block={block}
                   repos={repos}
                   onPick={onPick}
+                  onOpenConversation={onOpenConversation}
                   onDecide={(accept) =>
                     block.type === "confirm" && onDecide(turn.id, i, block.repoIds, accept)
                   }

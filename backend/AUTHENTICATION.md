@@ -122,7 +122,11 @@ outside `/api` is unreachable in development.
 | `GET  /api/repositories` | Repos visible to this user |
 | `GET  /api/repositories/{id}/status` | Index status |
 | `POST /api/repositories/{id}/index` | Enqueue indexing |
-| `POST /api/chat/…` | Ask a question; the reply streams back as SSE. Route shape is the `chat` module's to name — the auth is the session cookie, same as every row above |
+| `POST /api/chat/messages` | Ask a question; returns the reply's stream URL. Rate limited per user (`CHAT_RATE_LIMIT_*`) |
+| `GET  /api/chat/messages/{id}/stream` | The answer as SSE — same cookie, no ticket (ADR-008 §7, ADR-011) |
+| `GET  /api/chat/conversations` | This user's conversations |
+| `GET  /api/chat/conversations/{id}` | One conversation with its messages |
+| `DELETE /api/chat/conversations/{id}` | Delete a conversation |
 
 > Axum 0.8 uses `{id}` for path parameters, not `:id`, and no longer matches
 > trailing slashes implicitly. `next.config.ts` sets `skipTrailingSlashRedirect`
@@ -392,11 +396,11 @@ implemented**. See ADR-008 §7.
 origin, so a long-lived stream per tab can starve other requests. Under HTTP/2 the streams
 are multiplexed and this does not arise — terminate TLS with HTTP/2 enabled.
 
-> **Frontend follow-up.** `frontend/features/chat/useChatSocket.ts` is still a
-> WebSocket-shaped scaffold, and it takes a `sessionId` argument it can never hold — the
-> cookie is `HttpOnly`. It becomes an SSE hook with no session argument when the chat
-> endpoint lands. The helpers it leaned on (`getWsTicket`, `chatSocketUrl`) and the
-> `WsTicket` DTO were removed on 2026-09-03.
+> **Frontend.** `frontend/features/chat/stream.ts` reads the reply with a plain
+> `EventSource` and no session argument, shipped 2026-12-04. It closes on any transport
+> error instead of letting `EventSource` reconnect into an answer that is still being
+> written (ADR-011 §2). The WebSocket-era helpers (`getWsTicket`, `chatSocketUrl`,
+> `WsTicket`, `useChatSocket`) are all gone.
 
 ---
 
@@ -537,8 +541,8 @@ Tracked here so they don't get lost between this document and ADR-008.
 - [x] Settle WebSocket vs SSE for chat streaming — **SSE**, decided 2026-09-03. The
       ticket mechanism is deleted rather than implemented (ADR-008 §7), and
       `getWsTicket`, `chatSocketUrl`, and the `WsTicket` DTO are gone from the frontend
-- [ ] `frontend/features/chat/useChatSocket.ts` — still WebSocket-shaped and still takes a
-      `sessionId` it cannot have. Rewrite as an SSE hook when the chat endpoint exists
+- [x] Chat streams over SSE end to end — shipped 2026-12-04. `useChatSocket.ts` was
+      replaced by `features/chat/stream.ts`, a plain `EventSource` with no session argument
 - [x] The post-login redirect no longer hardcodes `/dashboard/` — shipped 2026-09-09. The
       callback reconciles the user's installations with the access token before it is
       dropped, then asks `installations` whether any grant is usable and sends the user to

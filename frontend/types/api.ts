@@ -64,31 +64,62 @@ export interface EnqueueIndexResponse {
   deduped: boolean;
 }
 
-export type ChatRole = "user" | "assistant" | "system";
-
-export interface Citation {
-  file_path: string;
+/** A source an answer may cite as `[number]`, pinned to the commit it was read at. */
+export interface ChatCitation {
+  number: number;
+  repository: string;
+  commit_sha: string;
+  path: string;
   start_line: number;
   end_line: number;
-  score: number;
-  chunk_id?: string;
 }
+
+/** 202 response from POST /chat/messages. Open `stream_url` with an EventSource. */
+export interface SentMessage {
+  conversation_id: string;
+  message_id: string;
+  reply_id: string;
+  stream_url: string;
+}
+
+/**
+ * One SSE message on the reply stream, in order: `sources` once, `token`s as
+ * the answer is written, then exactly one `done` or `error`.
+ */
+export type ChatFrame =
+  | { type: "sources"; citations: ChatCitation[] }
+  | { type: "token"; delta: string }
+  | { type: "done"; message_id: string }
+  | { type: "error"; code: string; message: string };
+
+export type MessageStatus = "pending" | "streaming" | "complete" | "failed";
 
 export interface ChatMessage {
   id: string;
-  session_id: string;
-  role: ChatRole;
+  role: "user" | "assistant";
   content: string;
-  citations?: Citation[];
+  status: MessageStatus;
+  citations: ChatCitation[];
+  error: string | null;
   created_at: string;
 }
 
-/** Server -> client WebSocket frames (see §9). */
-export type ChatFrame =
-  | { type: "token"; delta: string }
-  | { type: "citation"; file_path: string; start_line: number; end_line: number; score: number }
-  | { type: "done"; message_id: string }
-  | { type: "error"; code: string; message: string };
+/** GET /chat/conversations row. */
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  repositories: string[];
+  updated_at: string;
+}
+
+/** GET /chat/conversations/:id. */
+export interface ConversationDetail {
+  id: string;
+  title: string;
+  repositories: { repository_id: string; full_name: string }[];
+  messages: ChatMessage[];
+  updated_at: string;
+}
 
 /**
  * GET /api/me — who the current session belongs to.

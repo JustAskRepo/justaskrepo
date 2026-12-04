@@ -1,0 +1,453 @@
+use chrono::{DateTime, Utc};
+use sqlx::{PgPool, Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::modules::chat::api::ConversationRepository;
+use crate::modules::chat::domain::conversation::{Citation, MessageStatus, Role, STALE_REPLY_SECS};
+use crate::shared_kernel::{
+    error::AppError,
+    types::{ConversationId, InstallationId, MessageId, RepoFullName, RepositoryId, UserId},
+};
+
+pub(in crate::modules::chat) struct NewExchange {
+    pub(in crate::modules::chat) conversation_id: ConversationId,
+    pub(in crate::modules::chat) message_id: MessageId,
+    pub(in crate::modules::chat) reply_id: MessageId,
+}
+
+pub(in crate::modules::chat) struct ReplyRecord {
+    pub(in crate::modules::chat) conversation_id: ConversationId,
+    pub(in crate::modules::chat) status: MessageStatus,
+    pub(in crate::modules::chat) content: String,
+    pub(in crate::modules::chat) citations: Vec<Citation>,
+    pub(in crate::modules::chat) error: Option<String>,
+}
+
+pub(in crate::modules::chat) struct MessageRecord {
+    pub(in crate::modules::chat) id: MessageId,
+    pub(in crate::modules::chat) role: Role,
+    pub(in crate::modules::chat) content: String,
+    pub(in crate::modules::chat) status: MessageStatus,
+    pub(in crate::modules::chat) citations: Vec<Citation>,
+    pub(in crate::modules::chat) error: Option<String>,
+    pub(in crate::modules::chat) created_at: DateTime<Utc>,
+}
+
+pub(in crate::modules::chat) struct ConversationRecord {
+    pub(in crate::modules::chat) id: ConversationId,
+    pub(in crate::modules::chat) title: String,
+    pub(in crate::modules::chat) repositories: Vec<RepoFullName>,
+    pub(in crate::modules::chat) updated_at: DateTime<Utc>,
+}
+
+fn status(raw: &str) -> Result<MessageStatus, AppError> {
+    MessageStatus::parse(raw)
+        .ok_or_else(|| AppError::internal(anyhow::anyhow!("unknown message status {raw:?}")))
+}
+
+fn citations(raw: &str) -> Result<Vec<Citation>, AppError> {
+    serde_json::from_str(raw).map_err(AppError::internal)
+}
+
+async fn insert_exchange(
+    tx: &mut Transaction<'_, Postgres>,
+    conversation_id: ConversationId,
+    question: &str,
+) -> Result<NewExchange, AppError> {
+    let message_id = Uuid::new_v4();
+    let reply_id = Uuid::new_v4();
+    sqlx::query!(
+        r#"
+        INSERT INTO messages (id, conversation_id, role, content, status)
+        VALUES ($1, $3, 'user', $4, 'complete'),
+               ($2, $3, 'assistant', '', 'pending')
+        "#,
+        message_id,
+        reply_id,
+        conversation_id.0,
+        question
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(AppError::internal)?;
+
+    Ok(NewExchange {
+        conversation_id,
+        message_id: MessageId(message_id),
+        reply_id: MessageId(reply_id),
+    })
+}
+
+/// A new conversation, its repositories, and its first question, in one
+/// transaction.
+pub(in crate::modules::chat) async fn create_conversation(
+    user_id: UserId,
+    title: &str,
+    repositories: &[ConversationRepository],
+    question: &str,
+    db: &PgPool,
+) -> Result<NewExchange, AppError> {
+    let mut tx = db.begin().await.map_err(AppError::internal)?;
+    let id = Uuid::new_v4();
+
+    sqlx::query!(
+        "INSERT INTO conversations (id, user_id, title) VALUES ($1, $2, $3)",
+        id,
+        user_id.0,
+        title
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(AppError::internal)?;
+
+    let repository_ids: Vec<i64> = repositories.iter().map(|r| r.repository_id.0).collect();
+    let installation_ids: Vec<i64> = repositories.iter().map(|r| r.installation_id.0).collect();
+    let full_names: Vec<String> = repositories.iter().map(|r| r.full_name.0.clone()).collect();
+    sqlx::query!(
+        r#"
+        INSERT INTO conversation_repositories
+            (conversation_id, repository_id, installation_id, full_name)
+        SELECT $1, * FROM UNNEST($2::bigint[], $3::bigint[], $4::text[])
+        ON CONFLICT DO NOTHING
+        "#,
+        id,
+        &repository_ids,
+        &installation_ids,
+        &full_names
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(AppError::internal)?;
+
+    let exchange = insert_exchange(&mut tx, ConversationId(id), question).await?;
+    tx.commit().await.map_err(AppError::internal)?;
+    Ok(exchange)
+}
+
+/// Adds a question to an existing conversation of this user's. An answer left
+/// unfinished for longer than `STALE_REPLY_SECS` is failed first, so a closed
+/// tab does not block the conversation for good.
+pub(in crate::modules::chat) async fn append_question(
+    user_id: UserId,
+    conversation_id: ConversationId,
+    question: &str,
+    db: &PgPool,
+) -> Result<NewExchange, AppError> {
+    let mut tx = db.begin().await.map_err(AppError::internal)?;
+
+    let owned = sqlx::query_scalar!(
+        r#"
+        UPDATE conversations SET updated_at = now()
+        WHERE id = $1 AND user_id = $2
+        RETURNING id
+        "#,
+        conversation_id.0,
+        user_id.0
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(AppError::internal)?;
+    if owned.is_none() {
+        return Err(AppError::NotFound {
+            resource: "conversation",
+        });
+    }
+
+    sqlx::query!(
+        r#"
+        UPDATE messages
+        SET status = 'failed', error = 'This answer was interrupted.', updated_at = now()
+        WHERE conversation_id = $1
+          AND status IN ('pending', 'streaming')
+          AND updated_at < now() - make_interval(secs => $2)
+        "#,
+        conversation_id.0,
+        STALE_REPLY_SECS
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(AppError::internal)?;
+
+    let busy = sqlx::query_scalar!(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM messages
+            WHERE conversation_id = $1 AND status IN ('pending', 'streaming')
+        ) AS "busy!"
+        "#,
+        conversation_id.0
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(AppError::internal)?;
+    if busy {
+        return Err(AppError::Conflict(
+            "the previous answer is still being written".to_owned(),
+        ));
+    }
+
+    let exchange = insert_exchange(&mut tx, conversation_id, question).await?;
+    tx.commit().await.map_err(AppError::internal)?;
+    Ok(exchange)
+}
+
+/// The answer, if it is one and belongs to a conversation of this user's.
+pub(in crate::modules::chat) async fn find_reply(
+    user_id: UserId,
+    reply_id: MessageId,
+    db: &PgPool,
+) -> Result<Option<ReplyRecord>, AppError> {
+    let row = sqlx::query!(
+        r#"
+        SELECT m.conversation_id, m.status, m.content, m.citations::text AS "citations!", m.error
+        FROM messages m
+        JOIN conversations c ON c.id = m.conversation_id
+        WHERE m.id = $1 AND m.role = 'assistant' AND c.user_id = $2
+        "#,
+        reply_id.0,
+        user_id.0
+    )
+    .fetch_optional(db)
+    .await
+    .map_err(AppError::internal)?;
+
+    row.map(|r| {
+        Ok(ReplyRecord {
+            conversation_id: ConversationId(r.conversation_id),
+            status: status(&r.status)?,
+            content: r.content,
+            citations: citations(&r.citations)?,
+            error: r.error,
+        })
+    })
+    .transpose()
+}
+
+pub(in crate::modules::chat) async fn repositories(
+    conversation_id: ConversationId,
+    db: &PgPool,
+) -> Result<Vec<ConversationRepository>, AppError> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT repository_id, installation_id, full_name
+        FROM conversation_repositories
+        WHERE conversation_id = $1
+        ORDER BY full_name
+        "#,
+        conversation_id.0
+    )
+    .fetch_all(db)
+    .await
+    .map_err(AppError::internal)?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| ConversationRepository {
+            repository_id: RepositoryId(r.repository_id),
+            installation_id: InstallationId(r.installation_id),
+            full_name: RepoFullName(r.full_name),
+        })
+        .collect())
+}
+
+/// Every message in the conversation, oldest first. With `before`, only the
+/// ones written before that message.
+pub(in crate::modules::chat) async fn messages(
+    conversation_id: ConversationId,
+    before: Option<MessageId>,
+    db: &PgPool,
+) -> Result<Vec<MessageRecord>, AppError> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT id, role, content, status, citations::text AS "citations!", error, created_at
+        FROM messages
+        WHERE conversation_id = $1
+          AND ($2::uuid IS NULL
+               OR created_at < (SELECT created_at FROM messages WHERE id = $2))
+        ORDER BY created_at, role DESC
+        "#,
+        conversation_id.0,
+        before.map(|m| m.0)
+    )
+    .fetch_all(db)
+    .await
+    .map_err(AppError::internal)?;
+
+    rows.into_iter()
+        .map(|r| {
+            Ok(MessageRecord {
+                id: MessageId(r.id),
+                role: Role::parse(&r.role)
+                    .ok_or_else(|| AppError::internal(anyhow::anyhow!("unknown role")))?,
+                content: r.content,
+                status: status(&r.status)?,
+                citations: citations(&r.citations)?,
+                error: r.error,
+                created_at: r.created_at,
+            })
+        })
+        .collect()
+}
+
+/// Takes the answer for one request to generate. `false` when it is settled
+/// or another request is generating it. An answer whose generator went quiet
+/// past `STALE_REPLY_SECS` can be taken over.
+pub(in crate::modules::chat) async fn claim_reply(
+    reply_id: MessageId,
+    db: &PgPool,
+) -> Result<bool, AppError> {
+    let claimed = sqlx::query_scalar!(
+        r#"
+        UPDATE messages SET status = 'streaming', updated_at = now()
+        WHERE id = $1
+          AND (status = 'pending'
+               OR (status = 'streaming'
+                   AND updated_at < now() - make_interval(secs => $2)))
+        RETURNING id
+        "#,
+        reply_id.0,
+        STALE_REPLY_SECS
+    )
+    .fetch_optional(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(claimed.is_some())
+}
+
+pub(in crate::modules::chat) async fn complete_reply(
+    reply_id: MessageId,
+    content: &str,
+    cited: &[Citation],
+    db: &PgPool,
+) -> Result<(), AppError> {
+    let cited = serde_json::to_string(cited).map_err(AppError::internal)?;
+    sqlx::query!(
+        r#"
+        UPDATE messages
+        SET status = 'complete', content = $2, citations = $3::text::jsonb, updated_at = now()
+        WHERE id = $1
+        "#,
+        reply_id.0,
+        content,
+        cited
+    )
+    .execute(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(())
+}
+
+/// Fails an answer that is not finished. A settled one is left alone.
+pub(in crate::modules::chat) async fn fail_reply(
+    reply_id: MessageId,
+    reason: &str,
+    partial: &str,
+    db: &PgPool,
+) -> Result<(), AppError> {
+    sqlx::query!(
+        r#"
+        UPDATE messages
+        SET status = 'failed', error = $2, content = $3, updated_at = now()
+        WHERE id = $1 AND status IN ('pending', 'streaming')
+        "#,
+        reply_id.0,
+        reason,
+        partial
+    )
+    .execute(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(())
+}
+
+pub(in crate::modules::chat) async fn list_conversations(
+    user_id: UserId,
+    limit: i64,
+    db: &PgPool,
+) -> Result<Vec<ConversationRecord>, AppError> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT c.id, c.title, c.updated_at,
+               COALESCE(array_agg(r.full_name ORDER BY r.full_name)
+                        FILTER (WHERE r.full_name IS NOT NULL), '{}') AS "repositories!"
+        FROM conversations c
+        LEFT JOIN conversation_repositories r ON r.conversation_id = c.id
+        WHERE c.user_id = $1
+        GROUP BY c.id
+        ORDER BY c.updated_at DESC
+        LIMIT $2
+        "#,
+        user_id.0,
+        limit
+    )
+    .fetch_all(db)
+    .await
+    .map_err(AppError::internal)?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| ConversationRecord {
+            id: ConversationId(r.id),
+            title: r.title,
+            repositories: r.repositories.into_iter().map(RepoFullName).collect(),
+            updated_at: r.updated_at,
+        })
+        .collect())
+}
+
+pub(in crate::modules::chat) async fn find_conversation(
+    user_id: UserId,
+    conversation_id: ConversationId,
+    db: &PgPool,
+) -> Result<Option<(String, DateTime<Utc>)>, AppError> {
+    let row = sqlx::query!(
+        "SELECT title, updated_at FROM conversations WHERE id = $1 AND user_id = $2",
+        conversation_id.0,
+        user_id.0
+    )
+    .fetch_optional(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(row.map(|r| (r.title, r.updated_at)))
+}
+
+pub(in crate::modules::chat) async fn delete_conversation(
+    user_id: UserId,
+    conversation_id: ConversationId,
+    db: &PgPool,
+) -> Result<bool, AppError> {
+    let deleted = sqlx::query!(
+        "DELETE FROM conversations WHERE id = $1 AND user_id = $2",
+        conversation_id.0,
+        user_id.0
+    )
+    .execute(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(deleted.rows_affected() > 0)
+}
+
+/// Deletes this user's conversations that include a repository read through
+/// the installation.
+pub(in crate::modules::chat) async fn delete_for_installation(
+    user_id: UserId,
+    installation_id: InstallationId,
+    db: &PgPool,
+) -> Result<u64, AppError> {
+    let deleted = sqlx::query!(
+        r#"
+        DELETE FROM conversations c
+        WHERE c.user_id = $1
+          AND EXISTS (
+              SELECT 1 FROM conversation_repositories r
+              WHERE r.conversation_id = c.id AND r.installation_id = $2
+          )
+        "#,
+        user_id.0,
+        installation_id.0
+    )
+    .execute(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(deleted.rows_affected())
+}

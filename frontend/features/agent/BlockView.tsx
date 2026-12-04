@@ -1,12 +1,15 @@
 import GitHubButton from "@/components/github-button";
 import InstallAppButton from "@/components/install-app-button";
+import Answer from "@/features/agent/Answer";
 import RepoRows from "@/features/agent/RepoRows";
+import { timeAgo } from "@/lib/format";
 import type { Block } from "@/features/agent/types";
 import type { RepoSummary } from "@/types/api";
 
 export interface BlockHandlers {
   onPick: (repoId: string) => void;
   onDecide: (accept: boolean) => void;
+  onOpenConversation: (id: string) => void;
 }
 
 /** One piece of an agent reply. Buttons appear only where a prompt can't act. */
@@ -15,6 +18,7 @@ export default function BlockView({
   repos,
   onPick,
   onDecide,
+  onOpenConversation,
 }: { block: Block; repos: RepoSummary[] } & BlockHandlers) {
   const pick = (ids: string[]) => repos.filter((r) => ids.includes(r.repository_id));
 
@@ -70,14 +74,28 @@ export default function BlockView({
         </div>
       );
 
-    case "unanswered": {
-      const repo = repos.find((r) => r.repository_id === block.repoId);
+    case "answer":
+      return <Answer text={block.text} citations={block.citations} state={block.state} error={block.error} />;
+
+    case "conversations":
       return (
-        <p className="text-pretty leading-relaxed text-muted">
-          I can&apos;t answer questions about {repo ? <span className="text-ink">{repo.full_name}</span> : "this repository"}{" "}
-          yet. The chat service isn&apos;t live on the server, so the answer will stream in here once it is.
-        </p>
+        <ul className="divide-y divide-white/8 overflow-hidden rounded-xl border border-white/8 bg-white/[0.02]">
+          {block.items.map((c) => (
+            <li key={c.id}>
+              <button
+                type="button"
+                onClick={() => onOpenConversation(c.id)}
+                className="flex w-full flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-white/[0.04]
+                  focus-visible:bg-white/[0.04] focus-visible:outline-none"
+              >
+                <span className="truncate text-sm font-medium text-ink">{c.title}</span>
+                <span className="truncate text-xs text-muted">
+                  {c.repositories.join(", ")} · {timeAgo(c.updated_at)}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
       );
-    }
   }
 }

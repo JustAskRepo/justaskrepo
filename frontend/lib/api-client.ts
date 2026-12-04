@@ -1,8 +1,11 @@
 import type {
+  ConversationDetail,
+  ConversationSummary,
   EnqueueIndexResponse,
   Me,
   RepoStatus,
   RepoSummary,
+  SentMessage,
 } from "@/types/api";
 
 /**
@@ -102,13 +105,44 @@ export function startIndexing(
   });
 }
 
-/*
- * Chat streaming has no helper here yet, and will not need a ticket when it does.
- * It is SSE, not a WebSocket (decided 2026-09-03 — AUTHENTICATION.md §Streaming
- * Authentication, ADR-008 §7): POST the question, then open an `EventSource` on
- * the reply stream. Both are same-origin, so both carry the session cookie by
- * themselves. The helper lands with the backend route.
+/**
+ * POST /api/chat/messages — store a question and get the reply to stream.
+ *
+ * Starts a conversation over `repositoryIds` when `conversationId` is null;
+ * an existing conversation keeps the repositories it started with. The answer
+ * is read from `stream_url` with an `EventSource` (`features/chat/stream.ts`),
+ * which carries the session cookie like any same-origin request — no ticket
+ * (ADR-008 §7). `409` means the previous answer is still being written.
  */
+export function sendChatMessage(input: {
+  conversationId: string | null;
+  repositoryIds: string[];
+  content: string;
+}): Promise<SentMessage> {
+  return request<SentMessage>("/chat/messages", {
+    method: "POST",
+    body: JSON.stringify({
+      conversation_id: input.conversationId,
+      repository_ids: input.repositoryIds,
+      content: input.content,
+    }),
+  });
+}
+
+/** GET /api/chat/conversations — most recently active first. */
+export function listConversations(limit = 20): Promise<ConversationSummary[]> {
+  return request<ConversationSummary[]>(`/chat/conversations?limit=${limit}`);
+}
+
+/** GET /api/chat/conversations/:id. */
+export function getConversation(id: string): Promise<ConversationDetail> {
+  return request<ConversationDetail>(`/chat/conversations/${encodeURIComponent(id)}`);
+}
+
+/** DELETE /api/chat/conversations/:id — answers `204`. */
+export function deleteConversation(id: string): Promise<void> {
+  return requestNoContent(`/chat/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
 
 /**
  * URL that kicks off GitHub OAuth on the backend. Navigate the browser here

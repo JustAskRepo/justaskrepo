@@ -345,3 +345,27 @@ body {
     transform: none !important;
   }
 }
+
+/* A blinking caret after the last line of an answer that is still streaming. */
+.stream-caret > div > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  margin-left: 0.15em;
+  vertical-align: -0.12em;
+  background: var(--color-accent-2);
+  animation: caret 1s steps(2, start) infinite;
+}
+
+@keyframes caret {
+  to {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stream-caret > div > :last-child::after {
+    animation: none;
+  }
+}

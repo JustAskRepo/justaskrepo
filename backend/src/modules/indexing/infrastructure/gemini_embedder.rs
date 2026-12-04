@@ -17,9 +17,22 @@ pub(in crate::modules::indexing) const MAX_BATCH: usize = 100;
 
 const MAX_RETRIES: u32 = 5;
 
-/// Source chunks are embedded as documents. Questions will be embedded as
-/// queries when retrieval lands; mixing the two quietly degrades results.
-const DOCUMENT_TASK: &str = "RETRIEVAL_DOCUMENT";
+/// What a vector represents. Source chunks are embedded as documents and
+/// questions as queries; mixing the two up quietly degrades retrieval.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::modules::indexing) enum TaskType {
+    Document,
+    Query,
+}
+
+impl TaskType {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Document => "RETRIEVAL_DOCUMENT",
+            Self::Query => "RETRIEVAL_QUERY",
+        }
+    }
+}
 
 pub(in crate::modules::indexing) struct Embedder<'a> {
     pub(in crate::modules::indexing) http: &'a reqwest::Client,
@@ -49,6 +62,7 @@ impl Embedder<'_> {
     pub(in crate::modules::indexing) async fn embed(
         &self,
         texts: &[String],
+        task: TaskType,
     ) -> Result<Vec<Vec<f32>>, AppError> {
         let model = format!("models/{}", self.model);
         let body = BatchRequest {
@@ -58,7 +72,7 @@ impl Embedder<'_> {
                     json!({
                         "model": model,
                         "content": { "parts": [{ "text": text }] },
-                        "taskType": DOCUMENT_TASK,
+                        "taskType": task.as_str(),
                         "outputDimensionality": self.dimensions,
                     })
                 })

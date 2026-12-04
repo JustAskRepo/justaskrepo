@@ -49,6 +49,7 @@ pub struct AppConfig {
     pub rate_limit: RateLimitConfig,
     pub events: EventBusConfig,
     pub indexing: IndexingConfig,
+    pub chat: ChatConfig,
 }
 
 #[derive(Debug)]
@@ -84,6 +85,10 @@ pub struct QdrantConfig {
 pub struct GeminiConfig {
     pub api_key: SecretString,
     pub chat_model: String,
+    /// `thinkingLevel` for answers, for models that think. Unset sends none,
+    /// which suits the default `flash-lite` (first token in about 2 s). On
+    /// `gemini-3.5-flash`, `minimal` still measured 5–28 s and `low` more.
+    pub chat_thinking_level: Option<String>,
     pub embedding_model: String,
 }
 
@@ -106,6 +111,10 @@ pub struct GitHubAppConfig {
 pub struct RateLimitConfig {
     pub auth_max_requests: u32,
     pub auth_window: Duration,
+    /// Questions per user per window. Each one costs an embedding and a
+    /// generation, so this is a spend limit as much as an abuse limit.
+    pub chat_max_requests: u32,
+    pub chat_window: Duration,
 }
 
 #[derive(Debug)]
@@ -129,6 +138,15 @@ pub struct IndexingConfig {
     pub max_file_bytes: u64,
     /// Upper bound on chunks per repository — the embedding bill for one job.
     pub max_chunks: usize,
+}
+
+#[derive(Debug)]
+pub struct ChatConfig {
+    /// Earlier messages sent with each question, so follow-ups make sense.
+    pub history_messages: usize,
+    /// Chunks retrieved per question.
+    pub max_sources: usize,
+    pub max_question_chars: usize,
 }
 
 #[derive(Debug)]
@@ -177,7 +195,9 @@ impl AppConfig {
             gemini: GeminiConfig {
                 api_key: secret("GEMINI_API_KEY")?,
                 chat_model: optional("GEMINI_CHAT_MODEL")
-                    .unwrap_or_else(|| "gemini-2.5-flash".to_owned()),
+                    .unwrap_or_else(|| "gemini-3.5-flash-lite".to_owned()),
+                chat_thinking_level: optional("GEMINI_CHAT_THINKING_LEVEL")
+                    .filter(|level| !level.trim().is_empty()),
                 embedding_model: optional("GEMINI_EMBEDDING_MODEL")
                     .unwrap_or_else(|| "gemini-embedding-001".to_owned()),
             },
@@ -200,6 +220,8 @@ impl AppConfig {
             rate_limit: RateLimitConfig {
                 auth_max_requests: parsed_or("AUTH_RATE_LIMIT_MAX_REQUESTS", "20")?,
                 auth_window: seconds_or("AUTH_RATE_LIMIT_WINDOW_SECS", "60")?,
+                chat_max_requests: parsed_or("CHAT_RATE_LIMIT_MAX_REQUESTS", "20")?,
+                chat_window: seconds_or("CHAT_RATE_LIMIT_WINDOW_SECS", "60")?,
             },
             events: EventBusConfig {
                 channel_capacity: parsed_or("EVENT_BUS_CHANNEL_CAPACITY", "256")?,
@@ -211,6 +233,11 @@ impl AppConfig {
                 embedding_dimensions: parsed_or("GEMINI_EMBEDDING_DIMENSIONS", "768")?,
                 max_file_bytes: parsed_or("INDEXING_MAX_FILE_BYTES", "524288")?,
                 max_chunks: parsed_or("INDEXING_MAX_CHUNKS", "15000")?,
+            },
+            chat: ChatConfig {
+                history_messages: parsed_or("CHAT_HISTORY_MESSAGES", "8")?,
+                max_sources: parsed_or("CHAT_MAX_SOURCES", "8")?,
+                max_question_chars: parsed_or("CHAT_MAX_QUESTION_CHARS", "4000")?,
             },
         };
 
@@ -258,6 +285,20 @@ impl AppConfig {
                  makes every listener lag on every event it does not read \
                  instantly. 0 is a typo, not a switch."
                     .to_owned(),
+            ));
+        }
+
+        if self.rate_limit.chat_max_requests == 0 || self.rate_limit.chat_window.is_zero() {
+            return Err(ConfigError::Inconsistent(
+                "CHAT_RATE_LIMIT_MAX_REQUESTS and CHAT_RATE_LIMIT_WINDOW_SECS must both \
+                 be above 0; either at 0 refuses every question"
+                    .to_owned(),
+            ));
+        }
+
+        if self.chat.max_sources == 0 || self.chat.max_question_chars == 0 {
+            return Err(ConfigError::Inconsistent(
+                "CHAT_MAX_SOURCES and CHAT_MAX_QUESTION_CHARS must be above 0".to_owned(),
             ));
         }
 
