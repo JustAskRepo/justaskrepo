@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE index_jobs\n        SET status = 'cancelled', stage = NULL, finished_at = now()\n        WHERE installation_id = $1 AND status IN ('queued', 'running')\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cb23488dbd4dd69a51a88d0cdc8ac4c224f2631d710accb782793af36e9f4dca"
+}

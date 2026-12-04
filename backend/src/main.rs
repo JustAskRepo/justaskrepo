@@ -40,6 +40,17 @@ const DRAIN_GRACE: Duration = Duration::from_secs(2);
 async fn main() -> Result<()> {
     dotenvy::dotenv().ok();
 
+    // Both of rustls' crypto backends end up in the tree (reqwest brings
+    // aws-lc-rs, the Qdrant client's tonic brings ring), so rustls cannot pick
+    // a process default and panics on the first TLS handshake. Name it once,
+    // before anything connects. aws-lc-rs matches jsonwebtoken's provider.
+    if rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .is_err()
+    {
+        anyhow::bail!("a rustls crypto provider was installed before main ran");
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
@@ -65,7 +76,11 @@ async fn main() -> Result<()> {
     let subscriptions: Vec<_> = [
         modules::auth::subscribe(&ctx).await,
         modules::installations::subscribe(&ctx).await,
+        modules::indexing::subscribe(&ctx).await,
         modules::webhooks::subscribe(&ctx).await,
+        // Not a subscription, but drained the same way on shutdown. An aborted
+        // job is picked up again by the stale sweep (ADR-010 decision 5).
+        modules::indexing::run_workers(&ctx).await,
     ]
     .into_iter()
     .flatten()

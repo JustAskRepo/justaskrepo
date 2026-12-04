@@ -21,7 +21,8 @@ use super::{
     event_bus::EventBus,
     rate_limiter::RateLimitPolicy,
 };
-use secrecy::SecretString;
+use qdrant_client::Qdrant;
+use secrecy::{ExposeSecret, SecretString};
 use sqlx::PgPool;
 
 #[derive(Debug)]
@@ -54,6 +55,74 @@ pub struct WebhooksContext {
     pub secret: SecretString,
 }
 
+/// Config and clients for `indexing`. Its HTTP client is separate from the
+/// shared one because a tarball download or an embedding batch legitimately
+/// outlives the shared client's ten-second timeout.
+pub struct IndexingContext {
+    pub qdrant: Qdrant,
+    pub collection: String,
+    pub http: reqwest::Client,
+    pub gemini_api_key: SecretString,
+    pub embedding_model: String,
+    pub embedding_dimensions: u64,
+    pub workers: usize,
+    pub poll_interval: Duration,
+    pub stale_after: Duration,
+    pub max_file_bytes: u64,
+    pub max_chunks: usize,
+}
+
+impl std::fmt::Debug for IndexingContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IndexingContext")
+            .field("collection", &self.collection)
+            .field("embedding_model", &self.embedding_model)
+            .field("workers", &self.workers)
+            .finish_non_exhaustive()
+    }
+}
+
+impl IndexingContext {
+    fn new(config: &AppConfig) -> anyhow::Result<Self> {
+        let qdrant = Qdrant::from_url(&grpc_url(&config.qdrant.url)?)
+            .api_key(config.qdrant.api_key.expose_secret())
+            // The check runs a blocking request inside `build()`, which would
+            // make startup wait on Qdrant Cloud. Jobs surface a bad server.
+            .skip_compatibility_check()
+            .build()?;
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(300))
+            .connect_timeout(Duration::from_secs(5))
+            .user_agent("justaskrepo/0.1")
+            .build()?;
+        Ok(Self {
+            qdrant,
+            collection: format!("{}_chunks", config.qdrant.collection_prefix),
+            http,
+            gemini_api_key: config.gemini.api_key.clone(),
+            embedding_model: config.gemini.embedding_model.clone(),
+            embedding_dimensions: config.indexing.embedding_dimensions,
+            workers: config.indexing.workers,
+            poll_interval: config.indexing.poll_interval,
+            stale_after: config.indexing.stale_after,
+            max_file_bytes: config.indexing.max_file_bytes,
+            max_chunks: config.indexing.max_chunks,
+        })
+    }
+}
+
+/// The client speaks gRPC, which Qdrant serves on 6334. Cloud URLs are usually
+/// copied without a port or with the REST port 6333, and either would fail with
+/// an opaque transport error, so both are pointed at 6334.
+fn grpc_url(raw: &str) -> anyhow::Result<String> {
+    let mut url = url::Url::parse(raw)?;
+    if matches!(url.port(), None | Some(6333)) {
+        url.set_port(Some(6334))
+            .map_err(|()| anyhow::anyhow!("QDRANT_URL {raw:?} cannot carry a port"))?;
+    }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct RateLimits {
     pub auth: RateLimitPolicy,
@@ -64,6 +133,7 @@ pub struct AppContext {
     pub auth: Arc<AuthContext>,
     pub installations: Arc<InstallationsContext>,
     pub webhooks: Arc<WebhooksContext>,
+    pub indexing: Arc<IndexingContext>,
     pub public_origin: Arc<str>,
     pub rate_limits: RateLimits,
     pub trusted_proxy_hops: u8,
@@ -81,6 +151,7 @@ impl AppContext {
         let auth = Arc::new(AuthContext::from(config));
         let installations = Arc::new(InstallationsContext::from(config));
         let webhooks = Arc::new(WebhooksContext::from(config));
+        let indexing = Arc::new(IndexingContext::new(config)?);
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .connect_timeout(Duration::from_secs(3))
@@ -90,6 +161,7 @@ impl AppContext {
             auth,
             installations,
             webhooks,
+            indexing,
             public_origin: Arc::from(config.server.public_origin.as_str()),
             rate_limits: RateLimits::from(&config.rate_limit),
             trusted_proxy_hops: config.server.trusted_proxy_hops,

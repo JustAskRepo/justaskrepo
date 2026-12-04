@@ -1,0 +1,120 @@
+# ADR-010: Indexing Jobs in Postgres, Tarball Fetch, Generation-Swapped Vectors
+
+**Date:** 2026-12-04
+**Status:** Accepted
+**Deciders:** Arya Sharma
+
+---
+
+## Context
+
+`indexing` turns a repository into searchable chunks: fetch the code at a commit, split it
+into chunks, embed each chunk with Gemini, store the vectors in Qdrant, and report progress
+while it does so. It is the first module whose work is long-running (minutes, not
+milliseconds), spends a rate-limited external API, and holds private source code outside
+GitHub.
+
+Five questions had real alternatives.
+
+## Decision
+
+**1. Jobs live in Postgres and are claimed with `FOR UPDATE SKIP LOCKED`. Valkey carries
+only live progress.**
+
+`index_jobs` is the queue and the history at once. A worker claims the oldest `queued` row
+in the same statement that marks it `running`, so two workers cannot take one job and no
+second store has to agree with the first. The percentage the UI polls is written to a
+Valkey key with a TTL — it changes every few seconds, nobody needs it after the job ends,
+and losing it costs a progress bar.
+
+This replaces the README's earlier sketch of a Valkey-backed queue.
+
+**2. One active job per repository, enforced by the database.**
+
+A partial unique index on `index_jobs (repository_id) WHERE status IN ('queued', 'running')`
+makes a duplicate request a conflict rather than a second job. `IndexRepoCommand` catches
+that conflict and returns the job already in flight with `deduped: true`. Install-time
+auto-indexing and a user pressing the button at the same moment therefore produce one job.
+
+**3. Source is fetched as a tarball from the GitHub REST API at a pinned commit.**
+
+The branch head is resolved to a SHA first (`GET /repos/{repo}/commits/{branch}`), then
+`GET /repos/{repo}/tarball/{sha}` is streamed to a temporary directory and unpacked, using
+the installation token from `installations`' `GetInstallationTokenQuery` (ADR-009 §5).
+
+**4. One Qdrant collection, with an index generation per job.**
+
+Every point carries `repository_id` and `job_id` in its payload. `repository_index
+.current_job_id` in Postgres names the live generation; retrieval filters on it. A re-index
+writes a complete new generation, flips `current_job_id` in one row update, then deletes
+the previous generation's points.
+
+**5. Workers run in-process, a fixed number of them, polling.**
+
+`INDEXING_WORKERS` tasks (default 2) are started from `main.rs` and drained like event
+listeners. Each polls for work every few seconds when idle. A job whose heartbeat is older
+than the stale threshold is returned to `queued` (up to three attempts), which is how a
+crash mid-job recovers.
+
+## Rationale
+
+**Postgres over Valkey for the queue (1).** A job has a status the UI reads, a history the
+user may ask about, and a uniqueness rule. A Valkey list would hold the queue while
+Postgres still held the status, and every transition would be a dual write that can
+half-succeed — a job popped from the list whose row still says `queued` forever. With one
+store, claiming and marking are one statement. Postgres already handles our write volume
+(a handful of jobs per install), and `SKIP LOCKED` is the standard shape for exactly this.
+
+**Database-enforced dedupe (2)** because the two triggers race by design: the
+`installation.created` webhook and the user landing on the dashboard after installing
+arrive within seconds of each other. A check-then-insert in application code loses that
+race; a unique index cannot.
+
+**Tarball over `git clone` (3).**
+
+| | `git clone --depth 1` | Tarball API |
+| --- | --- | --- |
+| Runtime dependency | a `git` binary in the image, and its auth helpers | none — one HTTPS request |
+| Credential handling | token in a remote URL or a credential helper, both easy to leak into logs or `.git/config` | `Authorization` header, same as every other GitHub call |
+| What lands on disk | working tree plus `.git` | working tree only |
+| Pinning | clone a branch, then read its SHA — two moments that can disagree | the SHA is resolved first and the archive is that exact commit |
+
+The cost is that incremental indexing (diffing two commits) will need the compare API
+rather than local git. That is a later problem, and the compare API answers it directly.
+
+**Generations over delete-then-write (4).** Deleting a repository's points before writing
+new ones leaves a window — the whole length of the job — in which questions about that
+repository find nothing. A failed job would leave it empty for good. With generations a
+re-index is invisible until it completes, and a failed one changes nothing.
+
+One collection rather than one per repository, because Qdrant's guidance for many small
+tenants is a shared collection with a payload index, and per-repository collections would
+make collection management part of every install and uninstall.
+
+**In-process workers (5)** because there is one binary (ARCHITECTURE.md §1.1) and the
+extraction path in §10 already names `indexing` as the first module to move out. When it
+does, these tasks become a separate process reading the same table — the queue needs no
+redesign, which is the other half of the argument for decision 1.
+
+## Consequences
+
+- **Positive:** A job is never lost between two stores; the table answers "what happened to
+  my index" on its own.
+- **Positive:** Re-indexing never makes a repository temporarily unanswerable.
+- **Positive:** No `git` binary in the image and no token in a URL.
+- **Negative:** Polling adds up to one poll interval of latency between enqueue and start.
+- **Negative:** Old generations whose cleanup fails leave orphaned points in Qdrant. They
+  are invisible to retrieval (it filters on the current generation) but still cost storage.
+- **Negative:** Private source code now lives, as chunk text, in Qdrant. Uninstall must
+  remove it: `RepoUninstalledEvent` purges every repository indexed through that
+  installation.
+- **Mitigation:** Cleanup is retried by the next successful job for the same repository,
+  which deletes every generation that is not current rather than only the one before it.
+
+## Review Trigger
+
+- `indexing` moves out of the main process (ARCHITECTURE.md §10).
+- Job volume makes polling a visible delay, or Postgres a contention point.
+- Incremental indexing is built, which revisits decision 3.
+- Retrieval quality needs more than one vector per chunk (hybrid search), which revisits
+  the payload shape in decision 4.

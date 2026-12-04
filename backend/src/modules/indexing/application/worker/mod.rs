@@ -1,0 +1,107 @@
+// The job workers (ADR-010 decision 5): claim, run the pipeline, record the
+// outcome, announce it. A fixed number of loops per process, each running one
+// job at a time.
+
+mod pipeline;
+
+use chrono::Utc;
+use tokio::task::JoinHandle;
+use tracing::Instrument;
+
+use crate::{infrastructure::AppContext, shared_kernel::error::AppError};
+
+use crate::modules::indexing::domain::events::{IndexingFailedEvent, RepoIndexedEvent};
+use crate::modules::indexing::infrastructure::job_repository::{self, JobRecord};
+use crate::modules::indexing::infrastructure::vector_store;
+
+use pipeline::Outcome;
+
+pub(crate) async fn start(ctx: AppContext) -> Vec<JoinHandle<()>> {
+    let indexing = &ctx.indexing;
+    if let Err(error) = vector_store::ensure_collection(
+        &indexing.qdrant,
+        &indexing.collection,
+        indexing.embedding_dimensions,
+    )
+    .await
+    {
+        // Not fatal: every job checks again before writing, so a Qdrant that
+        // comes up later is picked up without a restart.
+        tracing::error!(%error, "vector collection is not ready; jobs will retry it");
+    }
+
+    (0..indexing.workers)
+        .map(|worker| {
+            let ctx = ctx.clone();
+            tokio::spawn(work(ctx).instrument(tracing::info_span!("indexing_worker", worker)))
+        })
+        .collect()
+}
+
+async fn work(ctx: AppContext) {
+    let idle = ctx.indexing.poll_interval;
+    loop {
+        match next(&ctx).await {
+            Ok(Some(job)) => process(job, &ctx).await,
+            Ok(None) => tokio::time::sleep(idle).await,
+            Err(error) => {
+                tracing::warn!(%error, "could not claim an index job");
+                tokio::time::sleep(idle).await;
+            }
+        }
+    }
+}
+
+async fn next(ctx: &AppContext) -> Result<Option<JobRecord>, AppError> {
+    let recovered =
+        job_repository::recover_stale(ctx.indexing.stale_after.as_secs_f64(), &ctx.db).await?;
+    if recovered > 0 {
+        tracing::warn!(
+            recovered,
+            "re-queued or failed index jobs whose worker went silent"
+        );
+    }
+    job_repository::claim_next(&ctx.db).await
+}
+
+#[tracing::instrument(skip_all, fields(job_id = %job.id, repository = %job.full_name))]
+async fn process(job: JobRecord, ctx: &AppContext) {
+    match pipeline::run(&job, ctx).await {
+        Ok(Outcome::Completed { commit_sha, chunks }) => {
+            tracing::info!(%commit_sha, chunks, "repository indexed");
+            ctx.events
+                .publish(RepoIndexedEvent::new(
+                    job.repository_id,
+                    commit_sha,
+                    chunks,
+                    Utc::now(),
+                ))
+                .await;
+        }
+        Ok(Outcome::Cancelled) => {
+            tracing::info!("job was cancelled while running; discarding its vectors");
+            discard(&job, ctx).await;
+        }
+        Err(reason) => {
+            tracing::warn!(%reason, "index job failed");
+            if let Err(error) = job_repository::fail(job.id, reason, &ctx.db).await {
+                tracing::error!(%error, "could not record the job failure");
+            }
+            discard(&job, ctx).await;
+            ctx.events
+                .publish(IndexingFailedEvent::new(job.repository_id, Utc::now()))
+                .await;
+        }
+    }
+}
+
+/// Best effort: a generation that is not current is invisible to retrieval,
+/// and the next successful job for the repository deletes it regardless.
+async fn discard(job: &JobRecord, ctx: &AppContext) {
+    let indexing = &ctx.indexing;
+    if let Err(error) =
+        vector_store::delete_generation(&indexing.qdrant, &indexing.collection, job.id).await
+    {
+        tracing::warn!(%error, "could not delete a discarded generation's vectors");
+    }
+}

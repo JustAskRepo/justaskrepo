@@ -1,27 +1,41 @@
+use std::collections::HashMap;
+
 use axum::{
     Json, Router,
-    extract::{Query, State},
-    routing::get,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    routing::{get, post},
 };
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     infrastructure::{AppContext, http::middleware::CurrentUser},
+    modules::indexing::{
+        GetIndexStatusQuery, IndexRepoCommand, IndexStatusResponse, ListIndexStatusesQuery,
+        handle_get_index_status, handle_index_repo, handle_list_index_statuses,
+    },
     modules::installations::{
         ListUserRepositoriesQuery, RefreshUserInstallationsCommand, UserRepositoryResponse,
         handle_list_user_repositories, handle_refresh_user_installations,
     },
-    shared_kernel::error::AppError,
+    shared_kernel::{
+        error::AppError,
+        types::{RepositoryId, UserId},
+    },
 };
 
 /// Mounted behind `require_session` — a repository list is a statement about
 /// who is asking.
 pub fn protected_routes() -> Router<AppContext> {
-    Router::new().route("/repositories", get(list_repositories))
+    Router::new()
+        .route("/repositories", get(list_repositories))
+        .route("/repositories/{id}/index", post(index_repository))
+        .route("/repositories/{id}/status", get(repository_status))
 }
 
 /// The dashboard row. Two modules' data in one shape: identity and visibility
-/// from `installations`, index state from `indexing`.
+/// from `installations`, index state from `indexing`, zipped by repository id.
 ///
 /// `repository_id` is a string because that is what the frontend's `RepoSummary`
 /// declares and what it puts in URLs. GitHub's ids are comfortably inside
@@ -39,14 +53,6 @@ struct RepoSummary {
     last_indexed_commit_sha: Option<String>,
     last_indexed_at: Option<String>,
 }
-
-/// Until `indexing` exists there is nothing to ask it, and `never_indexed` is
-/// not a placeholder — it is the true answer for every repository here.
-///
-/// When the module lands, this is where its status query gets zipped in by
-/// repository id. The literal stays in the composition root rather than moving
-/// into `installations`, because index state is not that module's to report.
-const NEVER_INDEXED: &str = "never_indexed";
 
 /// Refreshes before it reads, then reads.
 ///
@@ -86,10 +92,35 @@ async fn list_repositories(
     )
     .await?;
 
-    Ok(Json(repositories.into_iter().map(summarise).collect()))
+    let mut statuses: HashMap<RepositoryId, IndexStatusResponse> = handle_list_index_statuses(
+        ListIndexStatusesQuery {
+            repository_ids: repositories.iter().map(|r| r.repository_id).collect(),
+        },
+        &ctx,
+    )
+    .await?
+    .into_iter()
+    .map(|s| (s.repository_id, s))
+    .collect();
+
+    Ok(Json(
+        repositories
+            .into_iter()
+            .map(|repo| {
+                let status = statuses.remove(&repo.repository_id);
+                summarise(repo, status)
+            })
+            .collect(),
+    ))
 }
 
-fn summarise(repo: UserRepositoryResponse) -> RepoSummary {
+/// The row assembled from both modules. A repository `indexing` has no answer
+/// for is `never_indexed`, which is the true answer rather than a placeholder.
+fn summarise(repo: UserRepositoryResponse, status: Option<IndexStatusResponse>) -> RepoSummary {
+    let (current_index_status, last_indexed_commit_sha, last_indexed_at) = match status {
+        Some(s) => (s.status, s.last_indexed_commit_sha, s.last_indexed_at),
+        None => ("never_indexed", None, None),
+    };
     RepoSummary {
         repository_id: repo.repository_id.0.to_string(),
         owner_login: repo.owner_login,
@@ -97,10 +128,113 @@ fn summarise(repo: UserRepositoryResponse) -> RepoSummary {
         full_name: repo.full_name.0,
         is_private: repo.is_private,
         default_branch: repo.default_branch,
-        current_index_status: NEVER_INDEXED,
-        last_indexed_commit_sha: None,
-        last_indexed_at: None,
+        current_index_status,
+        last_indexed_commit_sha,
+        last_indexed_at: last_indexed_at.map(|t| t.to_rfc3339()),
     }
+}
+
+/// The repository, if this user may see it. Asking `installations` is the
+/// authorization `indexing` deliberately does not do (ADR-009 §5, ADR-010):
+/// a repository the list does not show is answered `404`, the same as one that
+/// does not exist, so the response does not confirm private repositories.
+async fn visible_repository(
+    ctx: &AppContext,
+    user_id: UserId,
+    repository_id: i64,
+) -> Result<UserRepositoryResponse, AppError> {
+    handle_list_user_repositories(ListUserRepositoriesQuery { user_id }, ctx)
+        .await?
+        .into_iter()
+        .find(|r| r.repository_id.0 == repository_id)
+        .ok_or(AppError::NotFound {
+            resource: "repository",
+        })
+}
+
+#[derive(Debug, Serialize)]
+struct EnqueueIndexResponse {
+    job_id: String,
+    status: &'static str,
+    repository_id: String,
+    deduped: bool,
+}
+
+/// `202 Accepted`: the job is queued, not done. The body the frontend may send
+/// (`mode`, `force`) is ignored — every job is a full index for now.
+async fn index_repository(
+    State(ctx): State<AppContext>,
+    Path(id): Path<i64>,
+    user: CurrentUser,
+) -> Result<(StatusCode, Json<EnqueueIndexResponse>), AppError> {
+    let repo = visible_repository(&ctx, user.user_id, id).await?;
+    let queued = handle_index_repo(
+        IndexRepoCommand {
+            repository_id: repo.repository_id,
+            installation_id: repo.installation_id,
+            repo_full_name: repo.full_name,
+            git_ref: None,
+            requested_by: Some(user.user_id),
+        },
+        &ctx,
+    )
+    .await?;
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(EnqueueIndexResponse {
+            job_id: queued.job_id.to_string(),
+            status: queued.status,
+            repository_id: repo.repository_id.0.to_string(),
+            deduped: queued.deduped,
+        }),
+    ))
+}
+
+#[derive(Debug, Serialize)]
+struct RepoStatus {
+    repository_id: String,
+    current_index_status: &'static str,
+    last_indexed_commit_sha: Option<String>,
+    last_indexed_at: Option<DateTime<Utc>>,
+    last_index_job: Option<IndexJob>,
+}
+
+#[derive(Debug, Serialize)]
+struct IndexJob {
+    id: String,
+    status: &'static str,
+    current_stage: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pct: Option<u8>,
+}
+
+async fn repository_status(
+    State(ctx): State<AppContext>,
+    Path(id): Path<i64>,
+    user: CurrentUser,
+) -> Result<Json<RepoStatus>, AppError> {
+    let repo = visible_repository(&ctx, user.user_id, id).await?;
+    let status = handle_get_index_status(
+        GetIndexStatusQuery {
+            repository_id: repo.repository_id,
+        },
+        &ctx,
+    )
+    .await?;
+
+    Ok(Json(RepoStatus {
+        repository_id: status.repository_id.0.to_string(),
+        current_index_status: status.status,
+        last_indexed_commit_sha: status.last_indexed_commit_sha,
+        last_indexed_at: status.last_indexed_at,
+        last_index_job: status.last_job.map(|job| IndexJob {
+            id: job.id.to_string(),
+            status: job.status,
+            current_stage: job.stage,
+            pct: job.pct,
+        }),
+    }))
 }
 
 /// `?refresh=1` marks a deliberate refresh and bypasses the sync throttle. Its

@@ -48,6 +48,7 @@ pub struct AppConfig {
     pub session: SessionConfig,
     pub rate_limit: RateLimitConfig,
     pub events: EventBusConfig,
+    pub indexing: IndexingConfig,
 }
 
 #[derive(Debug)]
@@ -112,6 +113,22 @@ pub struct EventBusConfig {
     /// Events one channel holds for a listener still working through the last
     /// one. Per event type, not shared (ADR-004).
     pub channel_capacity: usize,
+}
+
+#[derive(Debug)]
+pub struct IndexingConfig {
+    /// Concurrent jobs in this process (ADR-010 decision 5).
+    pub workers: usize,
+    pub poll_interval: Duration,
+    /// A running job whose heartbeat is older than this is presumed dead and
+    /// re-queued.
+    pub stale_after: Duration,
+    /// Must match the Qdrant collection's vector size; changing it means a new
+    /// collection, so it is fixed at startup rather than read per call.
+    pub embedding_dimensions: u64,
+    pub max_file_bytes: u64,
+    /// Upper bound on chunks per repository — the embedding bill for one job.
+    pub max_chunks: usize,
 }
 
 #[derive(Debug)]
@@ -187,6 +204,14 @@ impl AppConfig {
             events: EventBusConfig {
                 channel_capacity: parsed_or("EVENT_BUS_CHANNEL_CAPACITY", "256")?,
             },
+            indexing: IndexingConfig {
+                workers: parsed_or("INDEXING_WORKERS", "2")?,
+                poll_interval: seconds_or("INDEXING_POLL_INTERVAL_SECS", "3")?,
+                stale_after: seconds_or("INDEXING_STALE_AFTER_SECS", "600")?,
+                embedding_dimensions: parsed_or("GEMINI_EMBEDDING_DIMENSIONS", "768")?,
+                max_file_bytes: parsed_or("INDEXING_MAX_FILE_BYTES", "524288")?,
+                max_chunks: parsed_or("INDEXING_MAX_CHUNKS", "15000")?,
+            },
         };
 
         config.validate()?;
@@ -234,6 +259,21 @@ impl AppConfig {
                  instantly. 0 is a typo, not a switch."
                     .to_owned(),
             ));
+        }
+
+        if self.indexing.workers == 0 {
+            return Err(ConfigError::Inconsistent(
+                "INDEXING_WORKERS is 0; queued jobs would never run. 0 is a typo, \
+                 not a switch."
+                    .to_owned(),
+            ));
+        }
+
+        if !matches!(self.indexing.embedding_dimensions, 128..=3072) {
+            return Err(ConfigError::Inconsistent(format!(
+                "GEMINI_EMBEDDING_DIMENSIONS is {}; Gemini embeddings support 128 to 3072",
+                self.indexing.embedding_dimensions
+            )));
         }
 
         if !self

@@ -78,3 +78,14 @@ impl fmt::Display for RepoFullName {
         f.write_str(&self.0)
     }
 }
+
+/// One indexing run. Also the name of the vector generation that run wrote,
+/// which is how retrieval tells a live index from a half-written one (ADR-010).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct IndexJobId(pub Uuid);
+
+impl fmt::Display for IndexJobId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}

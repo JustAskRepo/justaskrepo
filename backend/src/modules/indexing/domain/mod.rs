@@ -1,0 +1,8 @@
+// indexing/domain/mod.rs
+//
+// Pure domain logic. No async. No I/O. No framework dependencies.
+// Job lifecycle, the derived index status, and how source is cut into chunks.
+
+pub(super) mod chunk;
+pub(super) mod events;
+pub(super) mod job;

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO repository_index\n            (repository_id, installation_id, current_job_id, commit_sha, chunk_count, indexed_at)\n        VALUES ($1, $2, $3, $4, $5, now())\n        ON CONFLICT (repository_id) DO UPDATE SET\n            installation_id = EXCLUDED.installation_id,\n            current_job_id = EXCLUDED.current_job_id,\n            commit_sha = EXCLUDED.commit_sha,\n            chunk_count = EXCLUDED.chunk_count,\n            indexed_at = EXCLUDED.indexed_at\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1ba0a63254df75f2e64a4e5fc972fddf67ad81d4feaf14657502d9361989a213"
+}
