@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::shared_kernel::types::RepositoryId;
+use crate::shared_kernel::types::{ConversationId, RepositoryId};
 
 /// Most repositories one prompt can act on by name before it is a typo rather
 /// than a request.
@@ -21,6 +21,23 @@ impl RepoRef {
             .rsplit_once('/')
             .map_or(self.full_name.as_str(), |(_, name)| name)
     }
+}
+
+/// A past conversation the model may refer to by its position in the list.
+#[derive(Debug, Clone)]
+pub(crate) struct ConversationRef {
+    pub(crate) id: ConversationId,
+    pub(crate) title: String,
+}
+
+/// Everything a prompt is read against.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Situation<'a> {
+    pub(crate) repos: &'a [RepoRef],
+    pub(crate) focused: Option<RepositoryId>,
+    /// Most recently active first, numbered from 1 for the model.
+    pub(crate) conversations: &'a [ConversationRef],
+    pub(crate) open_conversation: Option<ConversationId>,
 }
 
 /// What the user asked for, in the shape the frontend acts on. The model
@@ -44,6 +61,13 @@ pub(crate) enum PromptIntent {
     },
     NewChat,
     History,
+    OpenConversation {
+        id: ConversationId,
+    },
+    /// `None` when the prompt named no conversation and none is open.
+    DeleteConversation {
+        id: Option<ConversationId>,
+    },
     Reply {
         text: String,
     },
@@ -62,13 +86,8 @@ const FILTERS: &[&str] = &[
 /// Turns the model's tool call into an intent. Names the model gives are
 /// matched against the user's repositories, never trusted: a name that matches
 /// nothing is dropped, so the model cannot invent a repository to act on.
-pub(crate) fn resolve(
-    tool: &str,
-    args: &Value,
-    prompt: &str,
-    repos: &[RepoRef],
-    focused: Option<RepositoryId>,
-) -> PromptIntent {
+pub(crate) fn resolve(tool: &str, args: &Value, prompt: &str, at: Situation<'_>) -> PromptIntent {
+    let Situation { repos, focused, .. } = at;
     let named = || -> Vec<RepositoryId> {
         let mut ids: Vec<RepositoryId> = args
             .get("repositories")
@@ -126,6 +145,16 @@ pub(crate) fn resolve(
         },
         "new_conversation" => PromptIntent::NewChat,
         "show_history" => PromptIntent::History,
+        "open_conversation" => numbered(args, at.conversations)
+            .map_or(PromptIntent::History, |id| PromptIntent::OpenConversation {
+                id,
+            }),
+        "delete_conversation" => PromptIntent::DeleteConversation {
+            id: match args.get("conversation") {
+                Some(_) => numbered(args, at.conversations),
+                None => at.open_conversation,
+            },
+        },
         _ => PromptIntent::Reply {
             text: text_arg("text")
                 .filter(|t| !t.is_empty())
@@ -147,6 +176,18 @@ fn or_only_searchable(ids: Vec<RepositoryId>, repos: &[RepoRef]) -> Vec<Reposito
         (Some(repo), None) => vec![repo.id],
         _ => Vec::new(),
     }
+}
+
+/// The conversation the model named by its 1-based number in the list.
+fn numbered(args: &Value, conversations: &[ConversationRef]) -> Option<ConversationId> {
+    let raw = args.get("conversation")?;
+    let number = raw.as_u64().or_else(|| {
+        raw.as_f64()
+            .filter(|f| f.fract() == 0.0 && *f >= 1.0)
+            .map(|f| f as u64)
+    })?;
+    let index = usize::try_from(number).ok()?.checked_sub(1)?;
+    conversations.get(index).map(|c| c.id)
 }
 
 fn fallback_reply() -> String {
@@ -176,24 +217,34 @@ fn find(name: &str, repos: &[RepoRef]) -> Option<RepositoryId> {
 /// The user's side of the exchange: who they are working with and what they
 /// typed. Statuses are included so "re-index what's out of date" can be
 /// answered without a second round trip.
-pub(crate) fn context_text(
-    prompt: &str,
-    repos: &[RepoRef],
-    focused: Option<RepositoryId>,
-    in_conversation: bool,
-) -> String {
+pub(crate) fn context_text(prompt: &str, at: Situation<'_>) -> String {
     let mut text = String::from("Connected repositories:\n");
-    if repos.is_empty() {
+    if at.repos.is_empty() {
         text.push_str("(none)\n");
     }
-    for repo in repos {
+    for repo in at.repos {
         text.push_str(&format!("- {} ({})\n", repo.full_name, repo.status));
     }
-    if let Some(repo) = focused.and_then(|id| repos.iter().find(|r| r.id == id)) {
+    if let Some(repo) = at
+        .focused
+        .and_then(|id| at.repos.iter().find(|r| r.id == id))
+    {
         text.push_str(&format!("Focused repository: {}\n", repo.full_name));
     }
-    if in_conversation {
-        text.push_str("A conversation about code is in progress; follow-ups belong to it.\n");
+    if !at.conversations.is_empty() {
+        text.push_str("\nRecent conversations, for open or delete requests only:\n");
+        for (i, conversation) in at.conversations.iter().enumerate() {
+            text.push_str(&format!("{}. {}\n", i + 1, conversation.title));
+        }
+    }
+    if let Some(open) = at.open_conversation {
+        match at.conversations.iter().position(|c| c.id == open) {
+            Some(i) => text.push_str(&format!(
+                "Conversation {} is open; follow-ups belong to it.\n",
+                i + 1
+            )),
+            None => text.push_str("A conversation is open; follow-ups belong to it.\n"),
+        }
     }
     text.push_str(&format!("\nUser: {}", prompt.trim()));
     text
@@ -210,17 +261,31 @@ ask_about_code. Follow-ups in a conversation are questions too.
 - Indexing, re-indexing, or bringing an index up to date: index_repositories.
 - Adding or connecting repositories: install_app. Syncing with GitHub or checking for new \
 commits: refresh_repositories.
-- Past conversations: show_history. Starting over: new_conversation.
+- Listing past conversations: show_history. Starting over: new_conversation.
+- open_conversation only when the user asks to open, reopen, continue or go back to a past \
+conversation. delete_conversation only when they ask to delete or remove one; leave out the \
+number for the open one (\"delete this chat\"). A question is ask_about_code even when a \
+past conversation has the same title: asking again means answering again.
 - Greetings, thanks, questions about this app, or anything else: reply, in one or two short \
 sentences.
 
-Name repositories exactly as listed. Never name one that is not listed.";
+Name repositories exactly as listed, and conversations by their number. Never name one that \
+is not listed.";
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+
+    fn at(repos: &[RepoRef], focused: Option<RepositoryId>) -> Situation<'_> {
+        Situation {
+            repos,
+            focused,
+            conversations: &[],
+            open_conversation: None,
+        }
+    }
 
     fn repos() -> Vec<RepoRef> {
         vec![
@@ -248,8 +313,7 @@ mod tests {
             "show_status",
             &json!({ "repositories": ["@API", "other/web", "web", "made-up"] }),
             "",
-            &repos(),
-            None,
+            at(&repos(), None),
         );
         assert_eq!(
             intent,
@@ -265,8 +329,7 @@ mod tests {
             "ask_about_code",
             &json!({}),
             " where is auth? ",
-            &repos(),
-            Some(RepositoryId(2)),
+            at(&repos(), Some(RepositoryId(2))),
         );
         assert_eq!(
             intent,
@@ -279,7 +342,8 @@ mod tests {
 
     #[test]
     fn unscoped_questions_go_to_the_only_searchable_repository() {
-        let ask = |repos: &[RepoRef]| resolve("ask_about_code", &json!({}), "why?", repos, None);
+        let ask =
+            |repos: &[RepoRef]| resolve("ask_about_code", &json!({}), "why?", at(repos, None));
         let all = repos();
         assert_eq!(
             ask(&all),
@@ -304,8 +368,7 @@ mod tests {
                 "index_repositories",
                 &json!({ "selection": selection }),
                 "",
-                &repos(),
-                None,
+                at(&repos(), None),
             )
         };
         assert_eq!(
@@ -329,14 +392,53 @@ mod tests {
                 "list_repositories",
                 &json!({ "filter": "x" }),
                 "",
-                &repos(),
-                None
+                at(&repos(), None)
             ),
             PromptIntent::List { filter: "all" }
         );
         assert!(matches!(
-            resolve("launch_missiles", &json!({}), "", &repos(), None),
+            resolve("launch_missiles", &json!({}), "", at(&repos(), None)),
             PromptIntent::Reply { .. }
         ));
+    }
+
+    #[test]
+    fn conversations_resolve_by_number_and_delete_defaults_to_the_open_one() {
+        let first = ConversationId(uuid::Uuid::from_u128(1));
+        let second = ConversationId(uuid::Uuid::from_u128(2));
+        let conversations = [
+            ConversationRef {
+                id: first,
+                title: "auth".to_owned(),
+            },
+            ConversationRef {
+                id: second,
+                title: "crawler".to_owned(),
+            },
+        ];
+        let situation = Situation {
+            repos: &[],
+            focused: None,
+            conversations: &conversations,
+            open_conversation: Some(first),
+        };
+        let run = |tool: &str, args: Value| resolve(tool, &args, "", situation);
+
+        assert_eq!(
+            run("open_conversation", json!({ "conversation": 2.0 })),
+            PromptIntent::OpenConversation { id: second }
+        );
+        assert_eq!(
+            run("open_conversation", json!({ "conversation": 9 })),
+            PromptIntent::History
+        );
+        assert_eq!(
+            run("delete_conversation", json!({})),
+            PromptIntent::DeleteConversation { id: Some(first) }
+        );
+        assert_eq!(
+            run("delete_conversation", json!({ "conversation": 0 })),
+            PromptIntent::DeleteConversation { id: None }
+        );
     }
 }

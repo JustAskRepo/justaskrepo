@@ -21,6 +21,10 @@ export function fromWire(wire: WireIntent): Intent {
       return { kind: "ask", repoIds: wire.repository_ids, question: wire.question };
     case "new_chat":
       return { kind: "newChat" };
+    case "open_conversation":
+      return { kind: "openChat", conversationId: wire.conversation_id };
+    case "delete_conversation":
+      return { kind: "deleteChat", conversationId: wire.conversation_id, confirmed: false };
     case "reply":
       return { kind: "say", text: wire.text };
     case "install":
@@ -84,6 +88,7 @@ export function parseIntent(
   text: string,
   repos: readonly RepoSummary[],
   contextRepoId: string | null,
+  openConversationId: string | null = null,
 ): Intent {
   const t = text.toLowerCase().trim();
   const mentioned = mentionedRepos(text, repos);
@@ -99,6 +104,10 @@ export function parseIntent(
   if (/^(refresh|sync|reload)\b/.test(t)) return { kind: "refresh" };
 
   if (/^(new (chat|conversation|thread)|start (over|fresh)|clear|reset)\b/.test(t)) return { kind: "newChat" };
+
+  if (/^(delete|remove|forget|erase)\b.*\b(chat|conversation|thread)\b/.test(t)) {
+    return { kind: "deleteChat", conversationId: openConversationId, confirmed: false };
+  }
 
   if (
     /^(show |list |open )?(my )?(chat )?(history|conversations|chats|past (chats|conversations|questions)|previous (chats|conversations|questions))\b/.test(t)

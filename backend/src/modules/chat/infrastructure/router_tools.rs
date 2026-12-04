@@ -67,6 +67,27 @@ pub(in crate::modules::chat) fn declarations() -> Value {
             "parameters": { "type": "object", "properties": {} }
         },
         {
+            "name": "open_conversation",
+            "description": "Reopen a past conversation to read it or ask follow-ups.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "conversation": { "type": "integer", "description": "Its number in the recent conversations list." }
+                },
+                "required": ["conversation"]
+            }
+        },
+        {
+            "name": "delete_conversation",
+            "description": "Permanently delete a conversation. The user confirms before anything is deleted.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "conversation": { "type": "integer", "description": "Its number in the recent conversations list. Leave out for the open conversation." }
+                }
+            }
+        },
+        {
             "name": "new_conversation",
             "description": "Start a fresh conversation.",
             "parameters": { "type": "object", "properties": {} }

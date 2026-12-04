@@ -4,6 +4,7 @@
 // question and its sources become a prompt. No I/O.
 
 pub(super) mod conversation;
+pub(super) mod ending;
 pub(super) mod events;
 pub(super) mod intent;
 pub(super) mod prompt;

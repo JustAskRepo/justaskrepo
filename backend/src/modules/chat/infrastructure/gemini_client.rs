@@ -38,8 +38,10 @@ struct Chunk {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Candidate {
     content: Option<Content>,
+    finish_reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -91,6 +93,13 @@ struct PromptFeedback {
     block_reason: Option<String>,
 }
 
+/// An answer as the model ended it.
+pub(in crate::modules::chat) struct Generated {
+    pub(in crate::modules::chat) text: String,
+    /// Gemini's `finishReason`; `None` if the stream ended without one.
+    pub(in crate::modules::chat) finish_reason: Option<String>,
+}
+
 impl Generator<'_> {
     /// Streams the answer to `on_text` as it arrives and returns it whole.
     pub(in crate::modules::chat) async fn stream(
@@ -98,7 +107,7 @@ impl Generator<'_> {
         system: &str,
         turns: &[Turn],
         mut on_text: impl FnMut(&str),
-    ) -> Result<String, AppError> {
+    ) -> Result<Generated, AppError> {
         let mut generation = json!({ "temperature": 0.2, "maxOutputTokens": 8192 });
         if let Some(level) = self.thinking_level {
             generation["thinkingConfig"] = json!({ "thinkingLevel": level });
@@ -119,6 +128,7 @@ impl Generator<'_> {
             .await?;
         let mut decoder = SseDecoder::default();
         let mut answer = String::new();
+        let mut finish_reason = None;
 
         while let Some(bytes) = res.chunk().await.map_err(unavailable)? {
             for data in decoder.push(&bytes) {
@@ -132,7 +142,12 @@ impl Generator<'_> {
                 let texts = chunk
                     .candidates
                     .into_iter()
-                    .filter_map(|c| c.content)
+                    .filter_map(|c| {
+                        if c.finish_reason.is_some() {
+                            finish_reason = c.finish_reason;
+                        }
+                        c.content
+                    })
                     .flat_map(|c| c.parts)
                     .filter(|p| !p.thought)
                     .filter_map(|p| p.text);
@@ -151,9 +166,14 @@ impl Generator<'_> {
             model = self.model,
             first_token_ms = first_token.map(|d| d.as_millis()),
             total_ms = started.elapsed().as_millis(),
+            finish_reason = finish_reason.as_deref(),
+            chars = answer.len(),
             "answer generated"
         );
-        Ok(answer)
+        Ok(Generated {
+            text: answer,
+            finish_reason,
+        })
     }
 
     /// Forces exactly one call to one of `tools` and returns its name and

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   ApiError,
+  deleteConversation,
   getConversation,
   listConversations,
   resolveIntent,
@@ -18,6 +19,7 @@ import type { ChatFrame, ConversationDetail, RepoSummary } from "@/types/api";
 type Action =
   | { type: "push"; turn: Turn }
   | { type: "replace"; turns: Turn[] }
+  | { type: "keep"; id: string }
   | { type: "frame"; id: string; frame: ChatFrame }
   | { type: "settle"; id: string; blocks: Block[] }
   | { type: "decide"; id: string; index: number; state: "accepted" | "declined" };
@@ -28,6 +30,8 @@ function reducer(turns: Turn[], action: Action): Turn[] {
       return [...turns, action.turn];
     case "replace":
       return action.turns;
+    case "keep":
+      return turns.filter((t) => t.id === action.id);
     case "frame":
       return turns.map((t) =>
         t.id === action.id && t.role === "agent"
@@ -96,7 +100,7 @@ function toTurns(conversation: ConversationDetail): Turn[] {
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 const HELP =
-  "Ask anything about your code: mention a repository with @ and I'll answer from its index, with links to the exact lines. I can also list your repositories and how current each index is, queue indexing, add repositories through GitHub, show your past conversations (\"history\"), and start a fresh one (\"new chat\").";
+  "Ask anything about your code: mention a repository with @ and I'll answer from its index, with links to the exact lines. I can also list your repositories and how current each index is, queue indexing, add repositories through GitHub, show your past conversations (\"history\"), reopen or delete one by what it was about, and start a fresh one (\"new chat\").";
 
 /** How long the backend router gets before the local parser answers instead. */
 const ROUTER_DEADLINE_MS = 3500;
@@ -176,8 +180,26 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
     [],
   );
 
+  const openConversation = useCallback(async (conversationId: string) => {
+    try {
+      const detail = await getConversation(conversationId);
+      const repoIds = detail.repositories.map((r) => r.repository_id);
+      conversation.current = { id: detail.id, repoIds };
+      setContextRepoId(repoIds.length === 1 ? repoIds[0] : null);
+      dispatch({
+        type: "replace",
+        turns: [
+          { id: nextId(), role: "agent", busy: false, blocks: [text(`Back in “${detail.title}”. Ask a follow-up, or say “new chat” to start over.`)] },
+          ...toTurns(detail),
+        ],
+      });
+    } catch (err) {
+      dispatch({ type: "push", turn: { id: nextId(), role: "agent", busy: false, blocks: [{ type: "error", error: describeError(err) }] } });
+    }
+  }, []);
+
   const respond = useCallback(
-    async (intent: Intent, all: RepoSummary[]): Promise<Block[]> => {
+    async (id: string, intent: Intent, all: RepoSummary[]): Promise<Block[]> => {
       const byId = (ids: string[]) => all.filter((r) => ids.includes(r.repository_id));
 
       switch (intent.kind) {
@@ -215,6 +237,41 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
         case "newChat":
           conversation.current = null;
           return [text("Fresh conversation. What do you want to know?")];
+        case "openChat":
+          await openConversation(intent.conversationId);
+          return [];
+        case "deleteChat": {
+          const target = intent.conversationId;
+          if (!target) {
+            return [text("Which conversation? Say \"history\" to see them, then tell me which one to delete.")];
+          }
+          if (!intent.confirmed) {
+            let title: string;
+            try {
+              title = (await getConversation(target)).title;
+            } catch (err) {
+              if (err instanceof ApiError && err.status === 404) return [text("That conversation is already gone.")];
+              throw err;
+            }
+            return [{
+              type: "confirm",
+              prompt: `Delete “${title}”? This can't be undone.`,
+              action: "Delete",
+              then: { ...intent, confirmed: true },
+              state: "pending",
+            }];
+          }
+          try {
+            await deleteConversation(target);
+          } catch (err) {
+            if (!(err instanceof ApiError && err.status === 404)) throw err;
+          }
+          if (conversation.current?.id !== target) return [text("Deleted.")];
+          conversation.current = null;
+          setContextRepoId(null);
+          dispatch({ type: "keep", id });
+          return [text("Deleted. Fresh conversation. What do you want to know?")];
+        }
         case "history": {
           const items = await listConversations(15);
           return items.length === 0
@@ -232,7 +289,8 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
             return [{
               type: "confirm",
               prompt: `Re-index ${what}? This re-embeds the code and uses API quota.`,
-              repoIds: intent.repoIds,
+              action: "Re-index",
+              then: { ...intent, confirmed: true },
               state: "pending",
             }];
           }
@@ -256,7 +314,7 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
         }
       }
     },
-    [refresh],
+    [refresh, openConversation],
   );
 
   const run = useCallback(
@@ -275,7 +333,7 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
               : [text("Still loading your repositories. Try again in a moment.")];
       } else {
         try {
-          blocks = intent.kind === "ask" ? await ask(id, intent, repos) : await respond(intent, repos);
+          blocks = intent.kind === "ask" ? await ask(id, intent, repos) : await respond(id, intent, repos);
         } catch (err) {
           blocks = [{ type: "error", error: describeError(err) }];
         }
@@ -284,24 +342,6 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
     },
     [respond, ask],
   );
-
-  const openConversation = useCallback(async (conversationId: string) => {
-    try {
-      const detail = await getConversation(conversationId);
-      const repoIds = detail.repositories.map((r) => r.repository_id);
-      conversation.current = { id: detail.id, repoIds };
-      setContextRepoId(repoIds.length === 1 ? repoIds[0] : null);
-      dispatch({
-        type: "replace",
-        turns: [
-          { id: nextId(), role: "agent", busy: false, blocks: [text(`Back in “${detail.title}”. Ask a follow-up, or say “new chat” to start over.`)] },
-          ...toTurns(detail),
-        ],
-      });
-    } catch (err) {
-      dispatch({ type: "push", turn: { id: nextId(), role: "agent", busy: false, blocks: [{ type: "error", error: describeError(err) }] } });
-    }
-  }, []);
 
   const submit = useCallback(
     (raw: string) => {
@@ -312,13 +352,14 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
       dispatch({ type: "push", turn: { id, role: "agent", blocks: [], busy: true } });
 
       void (async () => {
-        const local = () => parseIntent(prompt, latest.current.repos ?? [], contextRepoId);
+        const openId = conversation.current?.id ?? null;
+        const local = () => parseIntent(prompt, latest.current.repos ?? [], contextRepoId, openId);
         let intent = local();
         if (intent.kind !== "help") {
           try {
             intent = fromWire(
               await resolveIntent(
-                { prompt, focusedRepositoryId: contextRepoId, inConversation: conversation.current !== null },
+                { prompt, focusedRepositoryId: contextRepoId, conversationId: openId },
                 ROUTER_DEADLINE_MS,
               ),
             );
@@ -335,9 +376,9 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
   );
 
   const decide = useCallback(
-    (turnId: string, index: number, repoIds: string[], accept: boolean) => {
+    (turnId: string, index: number, then: Intent, accept: boolean) => {
       dispatch({ type: "decide", id: turnId, index, state: accept ? "accepted" : "declined" });
-      if (accept) void run({ kind: "index", repoIds, confirmed: true });
+      if (accept) void run(then);
     },
     [run],
   );

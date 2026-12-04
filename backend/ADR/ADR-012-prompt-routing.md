@@ -22,7 +22,8 @@ runs, and what happens when it is slow.
 **1. `chat` routes prompts with Gemini function calling.**
 
 `GetPromptIntentQuery` sends the prompt, the user's repositories with their index status,
-the focused repository, and whether a conversation is open. Gemini receives one function
+the focused repository, the user's 15 most recent conversation titles (numbered), and which
+conversation is open. Gemini receives one function
 declaration per action, with `toolConfig` mode `ANY` (it must call exactly one) and
 temperature 0. Small talk and questions about the app go to a `reply` tool, so every
 outcome is a tool call.
@@ -33,13 +34,15 @@ outcome is a tool call.
 list the caller passed in: full name first, then a short name only if it is unique. A
 name that matches nothing is dropped, so the model cannot add a repository to act on.
 Selections such as "everything stale" are computed from the statuses here, not by the
-model. An unscoped question goes to the focused repository, or else to the only indexed
+model. Conversations are named by their number in the list, so the model can only pick one
+of the user's own. "Delete this chat" with no number means the open one. An unscoped question goes to the focused repository, or else to the only indexed
 one, if there is exactly one.
 
 **3. The server decides; the client acts.**
 
 `POST /api/chat/intents` returns the intent and does nothing else. The browser runs it,
-using the same code paths as before, including the confirmation step before indexing.
+using the same code paths as before, including the confirmation step before re-indexing or
+deleting a conversation.
 
 **4. Routing is fast or it is skipped.**
 
@@ -79,6 +82,9 @@ usable when Gemini is down.
   starts.
 - **Negative:** When routing falls back, the same prompt can be read two ways depending
   on how fast Gemini answered.
+- **Negative:** Offering conversation titles invites the model to reopen a conversation
+  when the user repeats a question. The instruction restricts the conversation tools to
+  explicit requests to open or delete.
 - **Mitigation:** The fallback parser covers the common phrasings. Routing shares the chat
   rate limit under its own key, so it cannot use up a user's question budget.
 

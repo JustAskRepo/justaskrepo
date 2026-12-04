@@ -7,6 +7,7 @@ use crate::infrastructure::context::ChatContext;
 use crate::modules::chat::api::{ReplyEvent, ReplyStreamResponse, StreamReplyCommand};
 use crate::modules::chat::application::queries::citation_response;
 use crate::modules::chat::domain::conversation::{Citation, MessageStatus, Role};
+use crate::modules::chat::domain::ending;
 use crate::modules::chat::domain::prompt::{
     SYSTEM_INSTRUCTION, Source, Turn, history_window, nothing_indexed, question_turn,
 };
@@ -141,6 +142,7 @@ async fn generate(
     tx: UnboundedSender<ReplyEvent>,
 ) {
     let mut partial = String::new();
+    let mut cut_off = None;
     let result = match canned {
         Some(text) => {
             let _ = tx.send(ReplyEvent::Token(text.clone()));
@@ -159,16 +161,29 @@ async fn generate(
                     let _ = tx.send(ReplyEvent::Token(text.to_owned()));
                 })
                 .await
+                .map(|generated| {
+                    cut_off = ending::cut_off(generated.finish_reason.as_deref());
+                    generated.text
+                })
         }
     };
 
-    let stored = match result {
-        Ok(answer) => conversation_repository::complete_reply(reply_id, &answer, &citations, &db)
-            .await
-            .map(|()| ReplyEvent::Done {
-                message_id: reply_id,
-            }),
-        Err(error) => {
+    let stored = match (result, cut_off) {
+        (Ok(answer), None) => {
+            conversation_repository::complete_reply(reply_id, &answer, &citations, &db)
+                .await
+                .map(|()| ReplyEvent::Done {
+                    message_id: reply_id,
+                })
+        }
+        (Ok(answer), Some(reason)) => {
+            tracing::warn!(%reply_id, reason, "answer ended early");
+            let message = format!("{reason}.");
+            conversation_repository::fail_reply(reply_id, &message, &answer, &db)
+                .await
+                .map(|()| ReplyEvent::Failed { message })
+        }
+        (Err(error), _) => {
             tracing::warn!(%error, %reply_id, "answer generation failed");
             let message = user_message(&error);
             conversation_repository::fail_reply(reply_id, &message, &partial, &db)

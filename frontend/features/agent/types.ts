@@ -17,6 +17,9 @@ export type Intent =
   | { kind: "ask"; repoIds: string[]; question: string }
   | { kind: "newChat" }
   | { kind: "history" }
+  | { kind: "openChat"; conversationId: string }
+  /** `null` when no conversation was named and none is open. */
+  | { kind: "deleteChat"; conversationId: string | null; confirmed: boolean }
   | { kind: "say"; text: string }
   | { kind: "help" };
 
@@ -29,7 +32,8 @@ export type Block =
   | { type: "text"; text: string }
   | { type: "repos"; repoIds: string[] }
   | { type: "progress"; repoIds: string[] }
-  | { type: "confirm"; prompt: string; repoIds: string[]; state: "pending" | "accepted" | "declined" }
+  /** `then` runs if the user accepts; `action` labels that button. */
+  | { type: "confirm"; prompt: string; action: string; then: Intent; state: "pending" | "accepted" | "declined" }
   | { type: "connect"; target: "signin" | "install" }
   | { type: "error"; error: FriendlyError }
   | { type: "answer"; text: string; citations: ChatCitation[]; state: AnswerState; error?: string }

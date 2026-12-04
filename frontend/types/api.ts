@@ -118,6 +118,8 @@ export type WireIntent =
   | { kind: "ask"; repository_ids: string[]; question: string }
   | { kind: "new_chat" }
   | { kind: "history" }
+  | { kind: "open_conversation"; conversation_id: string }
+  | { kind: "delete_conversation"; conversation_id: string | null }
   | { kind: "reply"; text: string };
 
 /** GET /chat/conversations row. */

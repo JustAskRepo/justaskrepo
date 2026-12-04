@@ -59,8 +59,7 @@ pub fn protected_routes() -> Router<AppContext> {
 struct IntentBody {
     prompt: String,
     focused_repository_id: Option<String>,
-    #[serde(default)]
-    in_conversation: bool,
+    conversation_id: Option<String>,
 }
 
 /// The frontend's `Intent`, with ids as strings like everywhere else.
@@ -84,6 +83,12 @@ enum IntentFrame {
     },
     NewChat,
     History,
+    OpenConversation {
+        conversation_id: String,
+    },
+    DeleteConversation {
+        conversation_id: Option<String>,
+    },
     Reply {
         text: String,
     },
@@ -111,6 +116,14 @@ impl From<PromptIntentResponse> for IntentFrame {
             },
             PromptIntentResponse::NewChat => Self::NewChat,
             PromptIntentResponse::History => Self::History,
+            PromptIntentResponse::OpenConversation { conversation_id } => Self::OpenConversation {
+                conversation_id: conversation_id.to_string(),
+            },
+            PromptIntentResponse::DeleteConversation { conversation_id } => {
+                Self::DeleteConversation {
+                    conversation_id: conversation_id.map(|id| id.to_string()),
+                }
+            }
             PromptIntentResponse::Reply { text } => Self::Reply { text },
         }
     }
@@ -168,10 +181,14 @@ async fn prompt_intent(
 
     let intent = handle_get_prompt_intent(
         GetPromptIntentQuery {
+            user_id: user.user_id,
             prompt: body.prompt,
             repositories,
             focused_repository_id,
-            in_conversation: body.in_conversation,
+            open_conversation_id: body
+                .conversation_id
+                .and_then(|raw| raw.parse::<Uuid>().ok())
+                .map(ConversationId),
         },
         &ctx,
     )

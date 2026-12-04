@@ -137,7 +137,7 @@ export function sendChatMessage(input: {
  * caller falls back to local parsing.
  */
 export async function resolveIntent(
-  input: { prompt: string; focusedRepositoryId: string | null; inConversation: boolean },
+  input: { prompt: string; focusedRepositoryId: string | null; conversationId: string | null },
   deadlineMs: number,
 ): Promise<WireIntent> {
   const controller = new AbortController();
@@ -149,7 +149,7 @@ export async function resolveIntent(
       body: JSON.stringify({
         prompt: input.prompt,
         focused_repository_id: input.focusedRepositoryId,
-        in_conversation: input.inConversation,
+        conversation_id: input.conversationId,
       }),
     });
   } finally {

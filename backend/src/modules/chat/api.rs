@@ -290,15 +290,20 @@ pub async fn handle_get_conversation(
 /// repository names it gives are matched against `repositories` and dropped if
 /// they match nothing, so only repositories the caller listed can come back.
 ///
+/// The user's recent conversations are offered by title, so a prompt can
+/// reopen or delete one by what it was about.
+///
 /// Nothing is done here. The client acts on the intent, which keeps costly
 /// actions behind its confirmation step.
 #[derive(Debug)]
 pub struct GetPromptIntentQuery {
+    pub user_id: UserId,
     pub prompt: String,
     /// The user's repositories, as the caller verified them.
     pub repositories: Vec<IntentRepository>,
     pub focused_repository_id: Option<RepositoryId>,
-    pub in_conversation: bool,
+    /// The conversation on screen, which "this chat" refers to.
+    pub open_conversation_id: Option<ConversationId>,
 }
 
 #[derive(Debug, Clone)]
@@ -330,15 +335,23 @@ pub enum PromptIntentResponse {
     },
     NewChat,
     History,
+    OpenConversation {
+        conversation_id: ConversationId,
+    },
+    /// `None` when the prompt named no conversation and none is open. Only
+    /// conversations of this user's can be named.
+    DeleteConversation {
+        conversation_id: Option<ConversationId>,
+    },
     Reply {
         text: String,
     },
 }
 
-#[tracing::instrument(skip(ctx, query), fields(repositories = query.repositories.len()))]
+#[tracing::instrument(skip(ctx, query), fields(user_id = query.user_id.0, repositories = query.repositories.len()))]
 pub async fn handle_get_prompt_intent(
     query: GetPromptIntentQuery,
     ctx: &AppContext,
 ) -> Result<PromptIntentResponse, AppError> {
-    get_prompt_intent::run(query, &ctx.chat).await
+    get_prompt_intent::run(query, &ctx.db, &ctx.chat).await
 }

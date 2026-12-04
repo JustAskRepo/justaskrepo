@@ -37,6 +37,10 @@ once with the answer's stream URL. `GET /api/chat/messages/{id}/stream` claims t
 the generation. The request only reads from a channel. A client that disconnects does not
 cancel the answer: it is stored when it completes.
 
+An answer is `complete` only when Gemini ends it with `STOP`. A stream that ends with
+another finish reason (recitation, safety, length) or none at all is stored `failed` with
+its partial text and a reason the user can act on.
+
 Streaming an answer that is already `complete` or `failed` replays it from the row. An
 answer left `pending` or `streaming` for three minutes is presumed abandoned. A new
 question fails it, and a stream request may take it over.

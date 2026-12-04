@@ -1,13 +1,21 @@
+use sqlx::PgPool;
+
 use crate::infrastructure::context::ChatContext;
 use crate::modules::chat::api::{GetPromptIntentQuery, PromptIntentResponse};
 use crate::modules::chat::domain::intent::{
-    PromptIntent, ROUTER_INSTRUCTION, RepoRef, context_text, resolve,
+    ConversationRef, PromptIntent, ROUTER_INSTRUCTION, RepoRef, Situation, context_text, resolve,
 };
-use crate::modules::chat::infrastructure::{gemini_client::Generator, router_tools};
+use crate::modules::chat::infrastructure::{
+    conversation_repository, gemini_client::Generator, router_tools,
+};
 use crate::shared_kernel::error::AppError;
+
+/// How many recent conversations the router can name.
+const RECENT_CONVERSATIONS: i64 = 15;
 
 pub(crate) async fn run(
     query: GetPromptIntentQuery,
+    db: &PgPool,
     chat: &ChatContext,
 ) -> Result<PromptIntentResponse, AppError> {
     let prompt = query.prompt.trim();
@@ -26,6 +34,21 @@ pub(crate) async fn run(
             status: r.status,
         })
         .collect();
+    let conversations: Vec<ConversationRef> =
+        conversation_repository::list_conversations(query.user_id, RECENT_CONVERSATIONS, db)
+            .await?
+            .into_iter()
+            .map(|c| ConversationRef {
+                id: c.id,
+                title: c.title,
+            })
+            .collect();
+    let situation = Situation {
+        repos: &repos,
+        focused: query.focused_repository_id,
+        conversations: &conversations,
+        open_conversation: query.open_conversation_id,
+    };
 
     let generator = Generator {
         http: &chat.http,
@@ -36,37 +59,32 @@ pub(crate) async fn run(
     let (tool, args) = generator
         .call_tool(
             ROUTER_INSTRUCTION,
-            &context_text(
-                prompt,
-                &repos,
-                query.focused_repository_id,
-                query.in_conversation,
-            ),
+            &context_text(prompt, situation),
             router_tools::declarations(),
         )
         .await?;
 
-    Ok(
-        match resolve(&tool, &args, prompt, &repos, query.focused_repository_id) {
-            PromptIntent::List { filter } => PromptIntentResponse::List { filter },
-            PromptIntent::Status { repository_ids } => {
-                PromptIntentResponse::Status { repository_ids }
-            }
-            PromptIntent::Index { repository_ids } => {
-                PromptIntentResponse::Index { repository_ids }
-            }
-            PromptIntent::Install => PromptIntentResponse::Install,
-            PromptIntent::Refresh => PromptIntentResponse::Refresh,
-            PromptIntent::Ask {
-                repository_ids,
-                question,
-            } => PromptIntentResponse::Ask {
-                repository_ids,
-                question,
-            },
-            PromptIntent::NewChat => PromptIntentResponse::NewChat,
-            PromptIntent::History => PromptIntentResponse::History,
-            PromptIntent::Reply { text } => PromptIntentResponse::Reply { text },
+    Ok(match resolve(&tool, &args, prompt, situation) {
+        PromptIntent::List { filter } => PromptIntentResponse::List { filter },
+        PromptIntent::Status { repository_ids } => PromptIntentResponse::Status { repository_ids },
+        PromptIntent::Index { repository_ids } => PromptIntentResponse::Index { repository_ids },
+        PromptIntent::Install => PromptIntentResponse::Install,
+        PromptIntent::Refresh => PromptIntentResponse::Refresh,
+        PromptIntent::Ask {
+            repository_ids,
+            question,
+        } => PromptIntentResponse::Ask {
+            repository_ids,
+            question,
         },
-    )
+        PromptIntent::NewChat => PromptIntentResponse::NewChat,
+        PromptIntent::History => PromptIntentResponse::History,
+        PromptIntent::OpenConversation { id } => PromptIntentResponse::OpenConversation {
+            conversation_id: id,
+        },
+        PromptIntent::DeleteConversation { id } => PromptIntentResponse::DeleteConversation {
+            conversation_id: id,
+        },
+        PromptIntent::Reply { text } => PromptIntentResponse::Reply { text },
+    })
 }

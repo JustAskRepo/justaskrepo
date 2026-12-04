@@ -49,7 +49,7 @@ export default function BlockView({
                 className="rounded-full bg-ink px-3.5 py-1.5 text-xs font-semibold text-bg hover:bg-white
                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-2"
               >
-                Re-index
+                {block.action}
               </button>
               <button
                 type="button"

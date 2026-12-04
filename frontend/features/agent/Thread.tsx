@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import BlockView from "@/features/agent/BlockView";
-import type { Turn } from "@/features/agent/types";
+import type { Intent, Turn } from "@/features/agent/types";
 import type { RepoSummary } from "@/types/api";
 
 function Thinking() {
@@ -26,7 +26,7 @@ export default function Thread({
   repos: RepoSummary[];
   onPick: (repoId: string) => void;
   onOpenConversation: (id: string) => void;
-  onDecide: (turnId: string, index: number, repoIds: string[], accept: boolean) => void;
+  onDecide: (turnId: string, index: number, then: Intent, accept: boolean) => void;
 }) {
   const endRef = useRef<HTMLLIElement>(null);
   const last = turns.at(-1);
@@ -60,7 +60,7 @@ export default function Thread({
                   onPick={onPick}
                   onOpenConversation={onOpenConversation}
                   onDecide={(accept) =>
-                    block.type === "confirm" && onDecide(turn.id, i, block.repoIds, accept)
+                    block.type === "confirm" && onDecide(turn.id, i, block.then, accept)
                   }
                 />
               ))
