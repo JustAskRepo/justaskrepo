@@ -1,5 +1,6 @@
 // One file per query use case.
 pub(crate) mod get_conversation;
+pub(crate) mod get_prompt_intent;
 pub(crate) mod get_reply_context;
 pub(crate) mod list_conversations;
 

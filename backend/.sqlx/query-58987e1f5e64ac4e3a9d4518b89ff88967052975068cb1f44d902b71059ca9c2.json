@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH due AS (\n            SELECT repository_id FROM repository_index\n            WHERE head_checked_at IS NULL\n               OR head_checked_at < now() - make_interval(secs => $1)\n            ORDER BY head_checked_at NULLS FIRST\n            LIMIT $2\n            FOR UPDATE SKIP LOCKED\n        )\n        UPDATE repository_index ri SET head_checked_at = now()\n        FROM due, index_jobs j\n        WHERE ri.repository_id = due.repository_id AND j.id = ri.current_job_id\n        RETURNING ri.repository_id, ri.installation_id, j.full_name, j.git_ref, ri.commit_sha\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repository_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "repository_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "installation_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "installation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "full_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "index_jobs",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "git_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "index_jobs",
+            "name": "git_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "commit_sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "commit_sha"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "58987e1f5e64ac4e3a9d4518b89ff88967052975068cb1f44d902b71059ca9c2"
+}

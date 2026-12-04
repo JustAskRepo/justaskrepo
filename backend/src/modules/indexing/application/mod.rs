@@ -5,5 +5,6 @@
 
 pub(super) mod commands;
 pub(super) mod events;
+pub(super) mod freshness;
 pub(super) mod queries;
 pub(super) mod worker;

@@ -1,12 +1,34 @@
 import { needsAttention } from "@/features/repos/status";
-import type { RepoSummary } from "@/types/api";
+import type { RepoSummary, WireIntent } from "@/types/api";
 import type { Intent, RepoFilter } from "@/features/agent/types";
 
 /**
- * Local, keyword-based stand-in for the backend agent. Deliberately dumb and
- * deterministic: it exists so the conversational shell can ship before the
- * `assistant` module does, and it is replaced wholesale when tool-calling lands.
+ * Local, keyword-based fallback for the backend router. Deliberately dumb and
+ * deterministic: it answers when the router is slow or down, and handles
+ * `help` instantly.
  */
+
+/** The router's answer in the shape the agent acts on. */
+export function fromWire(wire: WireIntent): Intent {
+  switch (wire.kind) {
+    case "list":
+      return { kind: "list", filter: wire.filter };
+    case "status":
+      return { kind: "status", repoIds: wire.repository_ids };
+    case "index":
+      return { kind: "index", repoIds: wire.repository_ids, confirmed: false };
+    case "ask":
+      return { kind: "ask", repoIds: wire.repository_ids, question: wire.question };
+    case "new_chat":
+      return { kind: "newChat" };
+    case "reply":
+      return { kind: "say", text: wire.text };
+    case "install":
+    case "refresh":
+    case "history":
+      return { kind: wire.kind };
+  }
+}
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

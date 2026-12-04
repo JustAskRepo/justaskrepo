@@ -5,3 +5,4 @@
 
 pub(super) mod conversation_repository;
 pub(super) mod gemini_client;
+pub(super) mod router_tools;

@@ -1,0 +1,92 @@
+// Where each indexed branch is now (ADR-010 decision 6). A push webhook says
+// so the moment it happens; this sweep is the fallback for deliveries that
+// never arrive, and the on-demand check behind "refresh".
+
+use std::collections::HashMap;
+
+use secrecy::SecretString;
+
+use crate::{
+    infrastructure::AppContext,
+    modules::installations::{GetInstallationTokenQuery, handle_get_installation_token},
+    shared_kernel::{error::AppError, types::InstallationId},
+};
+
+use crate::modules::indexing::infrastructure::github_source;
+use crate::modules::indexing::infrastructure::job_repository::{self, HeadCheck};
+
+/// How many repositories one sweep tick checks. A GitHub request each, so the
+/// tick stays well inside the installation's rate limit.
+const SWEEP_BATCH: i64 = 20;
+
+/// Resolves each branch head and stores it. Returns how many were checked and
+/// how many have moved past their index. One failure is logged and skipped;
+/// the next interval retries it.
+pub(crate) async fn check(checks: Vec<HeadCheck>, ctx: &AppContext) -> (usize, usize) {
+    let mut tokens: HashMap<InstallationId, Option<SecretString>> = HashMap::new();
+    let (mut checked, mut behind) = (0, 0);
+
+    for check in checks {
+        let token = match tokens.get(&check.installation_id) {
+            Some(token) => token.clone(),
+            None => {
+                let token = handle_get_installation_token(
+                    GetInstallationTokenQuery {
+                        installation_id: check.installation_id,
+                    },
+                    ctx,
+                )
+                .await
+                .map(|t| t.token)
+                .inspect_err(|error| tracing::warn!(%error, "no token for a head check"))
+                .ok();
+                tokens.insert(check.installation_id, token.clone());
+                token
+            }
+        };
+        let Some(token) = token else { continue };
+
+        match head_of(&check, &token, ctx).await {
+            Ok(moved) => {
+                checked += 1;
+                behind += usize::from(moved);
+            }
+            Err(error) => tracing::warn!(
+                %error,
+                repository = %check.full_name,
+                "could not check where the indexed branch is"
+            ),
+        }
+    }
+    (checked, behind)
+}
+
+/// `true` when the branch has moved past the live index.
+async fn head_of(
+    check: &HeadCheck,
+    token: &SecretString,
+    ctx: &AppContext,
+) -> Result<bool, AppError> {
+    let head =
+        github_source::resolve_commit(&check.full_name, &check.git_ref, token, &ctx.indexing.http)
+            .await?;
+    job_repository::record_head(check.repository_id, &head, &ctx.db).await?;
+    Ok(check.commit_sha != head)
+}
+
+/// Every minute, checks the live indexes not checked for an interval.
+pub(crate) async fn sweep(ctx: AppContext) {
+    let tick = std::time::Duration::from_secs(60);
+    let interval = ctx.indexing.head_check_interval.as_secs_f64();
+    loop {
+        match job_repository::claim_head_checks(interval, SWEEP_BATCH, &ctx.db).await {
+            Ok(due) if !due.is_empty() => {
+                let (checked, behind) = check(due, &ctx).await;
+                tracing::info!(checked, behind, "checked indexed branch heads");
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "could not claim head checks"),
+        }
+        tokio::time::sleep(tick).await;
+    }
+}

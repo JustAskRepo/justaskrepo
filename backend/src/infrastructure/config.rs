@@ -138,6 +138,9 @@ pub struct IndexingConfig {
     pub max_file_bytes: u64,
     /// Upper bound on chunks per repository — the embedding bill for one job.
     pub max_chunks: usize,
+    /// How often the sweep asks GitHub where each indexed branch is. Push
+    /// webhooks report moves at once; this catches the ones that never arrive.
+    pub head_check_interval: Duration,
 }
 
 #[derive(Debug)]
@@ -233,6 +236,7 @@ impl AppConfig {
                 embedding_dimensions: parsed_or("GEMINI_EMBEDDING_DIMENSIONS", "768")?,
                 max_file_bytes: parsed_or("INDEXING_MAX_FILE_BYTES", "524288")?,
                 max_chunks: parsed_or("INDEXING_MAX_CHUNKS", "15000")?,
+                head_check_interval: seconds_or("INDEXING_HEAD_CHECK_INTERVAL_SECS", "1800")?,
             },
             chat: ChatConfig {
                 history_messages: parsed_or("CHAT_HISTORY_MESSAGES", "8")?,
@@ -299,6 +303,14 @@ impl AppConfig {
         if self.chat.max_sources == 0 || self.chat.max_question_chars == 0 {
             return Err(ConfigError::Inconsistent(
                 "CHAT_MAX_SOURCES and CHAT_MAX_QUESTION_CHARS must be above 0".to_owned(),
+            ));
+        }
+
+        if self.indexing.head_check_interval.as_secs() < 60 {
+            return Err(ConfigError::Inconsistent(
+                "INDEXING_HEAD_CHECK_INTERVAL_SECS is under 60; that is a GitHub request per \
+                 indexed repository every few seconds"
+                    .to_owned(),
             ));
         }
 

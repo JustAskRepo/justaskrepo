@@ -6,6 +6,7 @@ import type {
   RepoStatus,
   RepoSummary,
   SentMessage,
+  WireIntent,
 } from "@/types/api";
 
 /**
@@ -127,6 +128,33 @@ export function sendChatMessage(input: {
       content: input.content,
     }),
   });
+}
+
+/**
+ * POST /api/chat/intents — ask the backend router what a prompt wants.
+ *
+ * Rejects after `deadlineMs` so a slow model never stalls the prompt box; the
+ * caller falls back to local parsing.
+ */
+export async function resolveIntent(
+  input: { prompt: string; focusedRepositoryId: string | null; inConversation: boolean },
+  deadlineMs: number,
+): Promise<WireIntent> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), deadlineMs);
+  try {
+    return await request<WireIntent>("/chat/intents", {
+      method: "POST",
+      signal: controller.signal,
+      body: JSON.stringify({
+        prompt: input.prompt,
+        focused_repository_id: input.focusedRepositoryId,
+        in_conversation: input.inConversation,
+      }),
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** GET /api/chat/conversations — most recently active first. */

@@ -7,7 +7,7 @@ use crate::{
     shared_kernel::{error::AppError, types::RepositoryId},
 };
 
-use crate::modules::indexing::domain::job::IndexStatus;
+use crate::modules::indexing::domain::job::{Freshness, IndexStatus};
 use crate::modules::indexing::infrastructure::job_repository::{self, JobRecord, LiveIndex};
 
 #[tracing::instrument(skip_all, fields(repositories = query.repository_ids.len()), err)]
@@ -38,11 +38,15 @@ pub(crate) fn summarise(
     job: Option<JobRecord>,
     live: Option<LiveIndex>,
 ) -> IndexStatusResponse {
-    let status = IndexStatus::derive(job.as_ref().map(|j| j.status), live.is_some());
+    let freshness = live.as_ref().map_or(Freshness::Missing, |l| {
+        Freshness::of(&l.commit_sha, l.head_sha.as_deref())
+    });
+    let status = IndexStatus::derive(job.as_ref().map(|j| j.status), freshness);
     IndexStatusResponse {
         repository_id,
         status: status.as_str(),
         last_indexed_commit_sha: live.as_ref().map(|l| l.commit_sha.clone()),
+        head_commit_sha: live.as_ref().and_then(|l| l.head_sha.clone()),
         last_indexed_at: live.map(|l| l.indexed_at),
         last_job: job.map(|j| IndexJobSummary {
             id: j.id,

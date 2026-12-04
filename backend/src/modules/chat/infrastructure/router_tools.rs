@@ -1,0 +1,84 @@
+// The tools the router model chooses between, as Gemini function
+// declarations. The names are the contract with `domain::intent::resolve`.
+
+use serde_json::{Value, json};
+
+pub(in crate::modules::chat) fn declarations() -> Value {
+    let repositories = json!({
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Repository full names exactly as listed, e.g. owner/name. Empty means the focused repository."
+    });
+    json!([
+        {
+            "name": "ask_about_code",
+            "description": "Answer a question about the code in one or more repositories.",
+            "parameters": { "type": "object", "properties": { "repositories": repositories } }
+        },
+        {
+            "name": "list_repositories",
+            "description": "Show the user's repositories, optionally only those in one state.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filter": {
+                        "type": "string",
+                        "enum": ["all", "indexed", "never_indexed", "stale", "failed", "indexing", "attention"],
+                        "description": "attention means stale or failed."
+                    }
+                },
+                "required": ["filter"]
+            }
+        },
+        {
+            "name": "show_status",
+            "description": "Show the index state and progress of particular repositories.",
+            "parameters": { "type": "object", "properties": { "repositories": repositories } }
+        },
+        {
+            "name": "index_repositories",
+            "description": "Index or re-index repositories so questions about them can be answered from current code.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "selection": {
+                        "type": "string",
+                        "enum": ["named", "all", "stale", "failed", "never_indexed", "attention"],
+                        "description": "named uses `repositories`; the others select by state."
+                    },
+                    "repositories": repositories
+                },
+                "required": ["selection"]
+            }
+        },
+        {
+            "name": "install_app",
+            "description": "Add or connect more repositories by installing the GitHub App.",
+            "parameters": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "refresh_repositories",
+            "description": "Sync repository access with GitHub and check indexed branches for new commits.",
+            "parameters": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "show_history",
+            "description": "List the user's past conversations.",
+            "parameters": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "new_conversation",
+            "description": "Start a fresh conversation.",
+            "parameters": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "reply",
+            "description": "Answer directly: greetings, thanks, questions about this app, or requests no tool covers.",
+            "parameters": {
+                "type": "object",
+                "properties": { "text": { "type": "string", "description": "One or two short sentences." } },
+                "required": ["text"]
+            }
+        }
+    ])
+}

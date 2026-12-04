@@ -23,6 +23,7 @@ ADRs follow the [Michael Nygard format](https://cognitect.com/blog/2011/11/15/do
 | [ADR-009](ADR-009-installation-authorization.md) | Repository Authorization from Login-Time Reconciliation | Accepted | 2026-09-09 |
 | [ADR-010](ADR-010-indexing-pipeline.md) | Indexing Jobs in Postgres, Tarball Fetch, Generation-Swapped Vectors | Accepted | 2026-12-04 |
 | [ADR-011](ADR-011-chat-retrieval-and-streaming.md) | Chat Retrieval Composed at the Route, Detached Generation, Uninstall Purge | Accepted | 2026-12-04 |
+| [ADR-012](ADR-012-prompt-routing.md) | Prompt Routing by Gemini Function Calling, Acted On by the Client | Accepted | 2026-12-04 |
 
 ## How to Add an ADR
 

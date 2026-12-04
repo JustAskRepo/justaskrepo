@@ -1,6 +1,6 @@
 import RepoStatusBadge from "@/features/repos/RepoStatusBadge";
 import { isActive } from "@/features/repos/status";
-import { timeAgo } from "@/lib/format";
+import { shortSha, timeAgo } from "@/lib/format";
 import type { RepoSummary } from "@/types/api";
 
 /**
@@ -41,6 +41,11 @@ export default function RepoRows({
               </span>
               {busy ? (
                 <span className="progress-track block h-1" role="progressbar" aria-label={`Indexing ${repo.full_name}`} />
+              ) : repo.current_index_status === "stale" ? (
+                <span className="text-xs text-muted">
+                  {repo.default_branch} moved to <span className="font-mono">{shortSha(repo.head_commit_sha)}</span> · index
+                  is at <span className="font-mono">{shortSha(repo.last_indexed_commit_sha)}</span>
+                </span>
               ) : (
                 <span className="text-xs text-muted">
                   {repo.default_branch} · indexed {timeAgo(repo.last_indexed_at)}

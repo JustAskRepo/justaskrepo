@@ -105,8 +105,8 @@ Neither is a home for `utils`. Anything that fits neither belongs inside a modul
 | --- | --- | --- | --- |
 | `auth` | User identity, sessions, GitHub tokens | `UserAuthenticatedEvent`, `UserSessionsRevokedEvent` | `RepoUninstalledEvent` (revoke sessions on uninstall) |
 | `installations` | GitHub App installations, per-user repository access, installation tokens | `RepoInstalledEvent`, `RepoUninstalledEvent` | — (called by the composition root, ADR-009) |
-| `indexing` | Index jobs, live index per repository, chunks and vectors in Qdrant (ADR-010) | `RepoIndexedEvent`, `IndexingFailedEvent` | `RepoInstalledEvent` (queue a job), `RepoUninstalledEvent` (purge) |
-| `chat` | Conversations, messages, prompt assembly, Gemini generation (ADR-011) | `ConversationCreatedEvent` | `RepoUninstalledEvent` (delete that user's conversations about the installation) |
+| `indexing` | Index jobs, live index per repository and the branch head it is measured against, chunks and vectors in Qdrant (ADR-010) | `RepoIndexedEvent`, `IndexingFailedEvent` | `RepoInstalledEvent` (queue a job), `RepoUninstalledEvent` (purge) |
+| `chat` | Conversations, messages, prompt assembly, Gemini generation (ADR-011), prompt routing (ADR-012) | `ConversationCreatedEvent` | `RepoUninstalledEvent` (delete that user's conversations about the installation) |
 | `webhooks` | Raw webhook parsing, HMAC verification, dispatch | — | — (routes to other modules, ADR-004) |
 
 > This table is the design, not the build state. `auth` is complete and emits both of its
@@ -114,10 +114,12 @@ Neither is a home for `utils`. Anything that fits neither belongs inside a modul
 > answers the post-login redirect, backs `GET /api/repositories`, mints installation tokens
 > for repository I/O, and now publishes both of its events from the webhook path.
 > `webhooks` exists and dispatches the `installation` and `installation_repositories`
-> families. `indexing` runs jobs end to end — tarball fetch, Tree-sitter chunking, Gemini
+> families, and `push` to `indexing`'s `RecordBranchHeadCommand`. `indexing` runs jobs end to end — tarball fetch, Tree-sitter chunking, Gemini
 > embeddings, Qdrant — from in-process workers (ADR-010), and answers `SearchCodeQuery`.
 > `chat` stores conversations and streams grounded answers over SSE; the stream route
-> composes `chat`, `installations` and `indexing` (ADR-011). Nothing subscribes to
+> composes `chat`, `installations` and `indexing` (ADR-011). `indexing` marks an index
+> `stale` when its branch has moved on (ADR-010 §6). `POST /api/chat/intents` turns a prompt
+> into an intent the client acts on (ADR-012). Nothing subscribes to
 > `ConversationCreatedEvent` yet.
 >
 > Two consequences worth naming. `GetInstallationTokenQuery` is the one handler with no
@@ -481,6 +483,7 @@ Run with `cargo test --test architecture`. Fails CI if violated. These are **sou
 | [ADR-009](ADR/ADR-009-installation-authorization.md) | Repository Authorization from Login-Time Reconciliation | Accepted |
 | [ADR-010](ADR/ADR-010-indexing-pipeline.md) | Indexing Jobs in Postgres, Tarball Fetch, Generation-Swapped Vectors | Accepted |
 | [ADR-011](ADR/ADR-011-chat-retrieval-and-streaming.md) | Chat Retrieval Composed at the Route, Detached Generation, Uninstall Purge | Accepted |
+| [ADR-012](ADR/ADR-012-prompt-routing.md) | Prompt Routing by Gemini Function Calling, Acted On by the Client | Accepted |
 
 ---
 

@@ -23,17 +23,20 @@ use crate::{
     },
     modules::chat::{
         CitationResponse, ConversationRepository, DeleteConversationCommand, FailReplyCommand,
-        GetConversationQuery, GetReplyContextQuery, ListConversationsQuery, ReplyContextResponse,
-        ReplyEvent, ReplySource, SendMessageCommand, StreamReplyCommand,
-        handle_delete_conversation, handle_fail_reply, handle_get_conversation,
+        GetConversationQuery, GetPromptIntentQuery, GetReplyContextQuery, IntentRepository,
+        ListConversationsQuery, PromptIntentResponse, ReplyContextResponse, ReplyEvent,
+        ReplySource, SendMessageCommand, StreamReplyCommand, handle_delete_conversation,
+        handle_fail_reply, handle_get_conversation, handle_get_prompt_intent,
         handle_get_reply_context, handle_list_conversations, handle_send_message,
         handle_stream_reply,
     },
-    modules::indexing::{SearchCodeQuery, handle_search_code},
+    modules::indexing::{
+        ListIndexStatusesQuery, SearchCodeQuery, handle_list_index_statuses, handle_search_code,
+    },
     modules::installations::{ListUserRepositoriesQuery, handle_list_user_repositories},
     shared_kernel::{
         error::AppError,
-        types::{ConversationId, MessageId, RepoFullName, UserId},
+        types::{ConversationId, MessageId, RepoFullName, RepositoryId, UserId},
     },
 };
 
@@ -42,6 +45,7 @@ use crate::{
 /// created (ADR-008 §7, ADR-011 decision 2).
 pub fn protected_routes() -> Router<AppContext> {
     Router::new()
+        .route("/chat/intents", post(prompt_intent))
         .route("/chat/messages", post(send_message))
         .route("/chat/messages/{id}/stream", get(stream_reply))
         .route("/chat/conversations", get(list_conversations))
@@ -49,6 +53,130 @@ pub fn protected_routes() -> Router<AppContext> {
             "/chat/conversations/{id}",
             get(get_conversation).delete(delete_conversation),
         )
+}
+
+#[derive(Debug, Deserialize)]
+struct IntentBody {
+    prompt: String,
+    focused_repository_id: Option<String>,
+    #[serde(default)]
+    in_conversation: bool,
+}
+
+/// The frontend's `Intent`, with ids as strings like everywhere else.
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum IntentFrame {
+    List {
+        filter: &'static str,
+    },
+    Status {
+        repository_ids: Vec<String>,
+    },
+    Index {
+        repository_ids: Vec<String>,
+    },
+    Install,
+    Refresh,
+    Ask {
+        repository_ids: Vec<String>,
+        question: String,
+    },
+    NewChat,
+    History,
+    Reply {
+        text: String,
+    },
+}
+
+impl From<PromptIntentResponse> for IntentFrame {
+    fn from(intent: PromptIntentResponse) -> Self {
+        let ids = |ids: Vec<RepositoryId>| ids.into_iter().map(|id| id.0.to_string()).collect();
+        match intent {
+            PromptIntentResponse::List { filter } => Self::List { filter },
+            PromptIntentResponse::Status { repository_ids } => Self::Status {
+                repository_ids: ids(repository_ids),
+            },
+            PromptIntentResponse::Index { repository_ids } => Self::Index {
+                repository_ids: ids(repository_ids),
+            },
+            PromptIntentResponse::Install => Self::Install,
+            PromptIntentResponse::Refresh => Self::Refresh,
+            PromptIntentResponse::Ask {
+                repository_ids,
+                question,
+            } => Self::Ask {
+                repository_ids: ids(repository_ids),
+                question,
+            },
+            PromptIntentResponse::NewChat => Self::NewChat,
+            PromptIntentResponse::History => Self::History,
+            PromptIntentResponse::Reply { text } => Self::Reply { text },
+        }
+    }
+}
+
+/// Reads what a prompt asks for (ADR-012). The repositories the router may
+/// name are exactly the ones `installations` shows this user, each with its
+/// status from `indexing`.
+async fn prompt_intent(
+    State(ctx): State<AppContext>,
+    user: CurrentUser,
+    Json(body): Json<IntentBody>,
+) -> Result<Json<IntentFrame>, AppError> {
+    let subject = format!("intent:user:{}", user.user_id.0);
+    if let RateLimitDecision::Exceeded { retry_after_secs } =
+        rate_limiter::check(&ctx.rate_limits.chat, &subject, &ctx.valkey).await
+    {
+        return Err(AppError::RateLimited { retry_after_secs });
+    }
+
+    let visible = handle_list_user_repositories(
+        ListUserRepositoriesQuery {
+            user_id: user.user_id,
+        },
+        &ctx,
+    )
+    .await?;
+    let mut statuses: HashMap<RepositoryId, &'static str> = handle_list_index_statuses(
+        ListIndexStatusesQuery {
+            repository_ids: visible.iter().map(|r| r.repository_id).collect(),
+        },
+        &ctx,
+    )
+    .await?
+    .into_iter()
+    .map(|s| (s.repository_id, s.status))
+    .collect();
+
+    let repositories: Vec<IntentRepository> = visible
+        .into_iter()
+        .map(|r| IntentRepository {
+            status: statuses
+                .remove(&r.repository_id)
+                .unwrap_or("never_indexed")
+                .to_owned(),
+            repository_id: r.repository_id,
+            full_name: r.full_name,
+        })
+        .collect();
+    let focused_repository_id = body
+        .focused_repository_id
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .map(RepositoryId)
+        .filter(|id| repositories.iter().any(|r| r.repository_id == *id));
+
+    let intent = handle_get_prompt_intent(
+        GetPromptIntentQuery {
+            prompt: body.prompt,
+            repositories,
+            focused_repository_id,
+            in_conversation: body.in_conversation,
+        },
+        &ctx,
+    )
+    .await?;
+    Ok(Json(IntentFrame::from(intent)))
 }
 
 #[derive(Debug, Deserialize)]

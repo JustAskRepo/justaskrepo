@@ -35,6 +35,8 @@ export interface RepoSummary {
   default_branch: string;
   current_index_status: IndexStatus;
   last_indexed_commit_sha: string | null;
+  /** Where the indexed branch was last seen; differs from the indexed commit when stale. */
+  head_commit_sha: string | null;
   last_indexed_at: string | null;
 }
 
@@ -52,6 +54,8 @@ export interface RepoStatus {
   repository_id: string;
   current_index_status: IndexStatus;
   last_indexed_commit_sha: string | null;
+  /** Where the indexed branch was last seen; differs from the indexed commit when stale. */
+  head_commit_sha: string | null;
   last_indexed_at: string | null;
   last_index_job: IndexJob | null;
 }
@@ -103,6 +107,18 @@ export interface ChatMessage {
   error: string | null;
   created_at: string;
 }
+
+/** POST /chat/intents — what a prompt asks for, as chosen by the backend router. */
+export type WireIntent =
+  | { kind: "list"; filter: "all" | "indexed" | "never_indexed" | "stale" | "failed" | "indexing" | "attention" }
+  | { kind: "status"; repository_ids: string[] }
+  | { kind: "index"; repository_ids: string[] }
+  | { kind: "install" }
+  | { kind: "refresh" }
+  | { kind: "ask"; repository_ids: string[]; question: string }
+  | { kind: "new_chat" }
+  | { kind: "history" }
+  | { kind: "reply"; text: string };
 
 /** GET /chat/conversations row. */
 export interface ConversationSummary {

@@ -5,12 +5,13 @@ import {
   ApiError,
   getConversation,
   listConversations,
+  resolveIntent,
   sendChatMessage,
   startIndexing,
 } from "@/lib/api-client";
 import { openReplyStream } from "@/features/chat/stream";
 import { describeError } from "@/lib/errors";
-import { matchesFilter, parseIntent } from "@/features/agent/intents";
+import { fromWire, matchesFilter, parseIntent } from "@/features/agent/intents";
 import type { Block, Intent, Turn } from "@/features/agent/types";
 import type { ChatFrame, ConversationDetail, RepoSummary } from "@/types/api";
 
@@ -97,11 +98,15 @@ const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((
 const HELP =
   "Ask anything about your code: mention a repository with @ and I'll answer from its index, with links to the exact lines. I can also list your repositories and how current each index is, queue indexing, add repositories through GitHub, show your past conversations (\"history\"), and start a fresh one (\"new chat\").";
 
-let seq = 0;
-const nextId = () => `t${++seq}`;
+/** How long the backend router gets before the local parser answers instead. */
+const ROUTER_DEADLINE_MS = 3500;
+
+/** Unique across hot reloads and reopened conversations, unlike a counter. */
+const nextId = () => crypto.randomUUID();
 
 const text = (t: string): Block => ({ type: "text", text: t });
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n: number, word: string) =>
+  `${n} ${n === 1 ? word : word.endsWith("y") ? `${word.slice(0, -1)}ies` : `${word}s`}`;
 
 export interface AgentDeps {
   repos: RepoSummary[] | null;
@@ -114,6 +119,12 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
   const [turns, dispatch] = useReducer(reducer, []);
   const [contextRepoId, setContextRepoId] = useState<string | null>(null);
   const conversation = useRef<{ id: string; repoIds: string[] } | null>(null);
+  // Prompts can be sent before the repo list arrives; the reply acts on
+  // whatever has arrived by the time it is ready, not on what the closure saw.
+  const latest = useRef({ repos, reposError });
+  useEffect(() => {
+    latest.current = { repos, reposError };
+  }, [repos, reposError]);
   const streams = useRef(new Set<() => void>());
 
   useEffect(() => {
@@ -172,6 +183,8 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
       switch (intent.kind) {
         case "help":
           return [text(HELP)];
+        case "say":
+          return [text(intent.text)];
         case "install":
           return [
             text("Repositories are added on GitHub. Install the app on the ones you want and they'll show up here."),
@@ -179,9 +192,14 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
           ];
         case "refresh": {
           const fresh = await refresh();
-          return fresh
-            ? [text(`Synced with GitHub. You have ${plural(fresh.length, "repository")}.`)]
-            : [text("Couldn't reach GitHub just now. Try again in a moment.")];
+          if (!fresh) return [text("Couldn't reach GitHub just now. Try again in a moment.")];
+          const stale = fresh.filter((r) => r.current_index_status === "stale").map((r) => r.repository_id);
+          return stale.length === 0
+            ? [text(`Synced with GitHub. You have ${plural(fresh.length, "repository")}, and every index is current.`)]
+            : [
+                text(`Synced with GitHub. ${stale.length === 1 ? "1 index is" : `${stale.length} indexes are`} behind the latest commits. Say "re-index stale" to catch up.`),
+                { type: "repos", repoIds: stale },
+              ];
         }
         case "list": {
           const ids = all.filter((r) => matchesFilter(r, intent.filter)).map((r) => r.repository_id);
@@ -242,10 +260,11 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
   );
 
   const run = useCallback(
-    async (intent: Intent) => {
-      const id = nextId();
-      dispatch({ type: "push", turn: { id, role: "agent", blocks: [], busy: true } });
+    async (intent: Intent, existingId?: string) => {
+      const id = existingId ?? nextId();
+      if (!existingId) dispatch({ type: "push", turn: { id, role: "agent", blocks: [], busy: true } });
 
+      const { repos, reposError } = latest.current;
       let blocks: Block[] | null;
       if (!repos) {
         blocks =
@@ -263,7 +282,7 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
       }
       if (blocks) dispatch({ type: "settle", id, blocks });
     },
-    [repos, reposError, respond, ask],
+    [respond, ask],
   );
 
   const openConversation = useCallback(async (conversationId: string) => {
@@ -289,13 +308,30 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
       const prompt = raw.trim();
       if (!prompt) return;
       dispatch({ type: "push", turn: { id: nextId(), role: "user", text: prompt, repoId: contextRepoId } });
-      const intent = parseIntent(prompt, repos ?? [], contextRepoId);
-      const focus =
-        "repoIds" in intent && intent.repoIds.length === 1 ? intent.repoIds[0] : null;
-      if (focus) setContextRepoId(focus);
-      void run(intent);
+      const id = nextId();
+      dispatch({ type: "push", turn: { id, role: "agent", blocks: [], busy: true } });
+
+      void (async () => {
+        const local = () => parseIntent(prompt, latest.current.repos ?? [], contextRepoId);
+        let intent = local();
+        if (intent.kind !== "help") {
+          try {
+            intent = fromWire(
+              await resolveIntent(
+                { prompt, focusedRepositoryId: contextRepoId, inConversation: conversation.current !== null },
+                ROUTER_DEADLINE_MS,
+              ),
+            );
+          } catch {
+            intent = local();
+          }
+        }
+        const focus = "repoIds" in intent && intent.repoIds.length === 1 ? intent.repoIds[0] : null;
+        if (focus) setContextRepoId(focus);
+        await run(intent, id);
+      })();
     },
-    [contextRepoId, repos, run],
+    [contextRepoId, run],
   );
 
   const decide = useCallback(

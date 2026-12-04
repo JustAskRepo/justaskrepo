@@ -16,7 +16,11 @@ const API: &str = "https://generativelanguage.googleapis.com/v1beta";
 
 /// Retries before the first token only. Once text has streamed to the user a
 /// retry would repeat it, so a failure mid-answer is final.
-const MAX_RETRIES: u32 = 2;
+const ANSWER_RETRIES: u32 = 2;
+
+/// Routing sits in front of every prompt and the client falls back to local
+/// parsing when it is slow, so it gets one attempt and a short leash.
+const ROUTE_TIMEOUT: Duration = Duration::from_secs(4);
 
 pub(in crate::modules::chat) struct Generator<'a> {
     pub(in crate::modules::chat) http: &'a reqwest::Client,
@@ -52,6 +56,36 @@ struct Part {
 }
 
 #[derive(Deserialize)]
+struct ToolReply {
+    #[serde(default)]
+    candidates: Vec<ToolCandidate>,
+}
+
+#[derive(Deserialize)]
+struct ToolCandidate {
+    content: Option<ToolContent>,
+}
+
+#[derive(Deserialize)]
+struct ToolContent {
+    #[serde(default)]
+    parts: Vec<ToolPart>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolPart {
+    function_call: Option<FunctionCall>,
+}
+
+#[derive(Deserialize)]
+struct FunctionCall {
+    name: String,
+    #[serde(default)]
+    args: serde_json::Value,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PromptFeedback {
     block_reason: Option<String>,
@@ -80,7 +114,9 @@ impl Generator<'_> {
 
         let started = Instant::now();
         let mut first_token = None;
-        let mut res = self.send(&body).await?;
+        let mut res = self
+            .send("streamGenerateContent?alt=sse", &body, ANSWER_RETRIES, None)
+            .await?;
         let mut decoder = SseDecoder::default();
         let mut answer = String::new();
 
@@ -120,30 +156,73 @@ impl Generator<'_> {
         Ok(answer)
     }
 
-    async fn send(&self, body: &serde_json::Value) -> Result<reqwest::Response, AppError> {
-        let url = format!("{API}/models/{}:streamGenerateContent?alt=sse", self.model);
+    /// Forces exactly one call to one of `tools` and returns its name and
+    /// arguments. Deterministic sampling: routing the same words should land
+    /// on the same tool.
+    pub(in crate::modules::chat) async fn call_tool(
+        &self,
+        system: &str,
+        user: &str,
+        tools: serde_json::Value,
+    ) -> Result<(String, serde_json::Value), AppError> {
+        let body = json!({
+            "systemInstruction": { "parts": [{ "text": system }] },
+            "contents": [{ "role": "user", "parts": [{ "text": user }] }],
+            "tools": [{ "functionDeclarations": tools }],
+            "toolConfig": { "functionCallingConfig": { "mode": "ANY" } },
+            "generationConfig": { "temperature": 0 },
+        });
+        let started = Instant::now();
+        let reply: ToolReply = self
+            .send("generateContent", &body, 0, Some(ROUTE_TIMEOUT))
+            .await?
+            .json()
+            .await
+            .map_err(unavailable)?;
+
+        let call = reply
+            .candidates
+            .into_iter()
+            .filter_map(|c| c.content)
+            .flat_map(|c| c.parts)
+            .find_map(|p| p.function_call)
+            .ok_or(AppError::Unavailable { service: "gemini" })?;
+        tracing::debug!(tool = %call.name, ms = started.elapsed().as_millis(), "prompt routed");
+        Ok((call.name, call.args))
+    }
+
+    async fn send(
+        &self,
+        method: &str,
+        body: &serde_json::Value,
+        retries: u32,
+        timeout: Option<Duration>,
+    ) -> Result<reqwest::Response, AppError> {
+        let url = format!("{API}/models/{}:{method}", self.model);
         let mut attempt = 0;
         loop {
-            let res = self
+            let mut request = self
                 .http
                 .post(&url)
                 .header("x-goog-api-key", self.api_key.expose_secret())
-                .json(body)
-                .send()
-                .await
-                .map_err(unavailable)?;
+                .json(body);
+            if let Some(timeout) = timeout {
+                request = request.timeout(timeout);
+            }
+            let res = request.send().await.map_err(unavailable)?;
 
             let status = res.status();
             if status.is_success() {
                 return Ok(res);
             }
             let retryable = status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error();
-            if !retryable || attempt >= MAX_RETRIES {
+            if !retryable || attempt >= retries {
                 let detail = res.text().await.unwrap_or_default();
                 tracing::warn!(%status, detail = %truncate(&detail, 500), "gemini generation failed");
                 return Err(AppError::Unavailable { service: "gemini" });
             }
             attempt += 1;
+            tracing::debug!(%status, attempt, "gemini busy; retrying");
             tokio::time::sleep(Duration::from_millis(800 * 2u64.pow(attempt))).await;
         }
     }

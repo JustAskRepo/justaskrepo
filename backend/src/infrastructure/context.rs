@@ -70,6 +70,7 @@ pub struct IndexingContext {
     pub stale_after: Duration,
     pub max_file_bytes: u64,
     pub max_chunks: usize,
+    pub head_check_interval: Duration,
 }
 
 impl std::fmt::Debug for IndexingContext {
@@ -107,6 +108,7 @@ impl IndexingContext {
             stale_after: config.indexing.stale_after,
             max_file_bytes: config.indexing.max_file_bytes,
             max_chunks: config.indexing.max_chunks,
+            head_check_interval: config.indexing.head_check_interval,
         })
     }
 }

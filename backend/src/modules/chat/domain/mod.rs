@@ -5,4 +5,5 @@
 
 pub(super) mod conversation;
 pub(super) mod events;
+pub(super) mod intent;
 pub(super) mod prompt;

@@ -122,6 +122,7 @@ outside `/api` is unreachable in development.
 | `GET  /api/repositories` | Repos visible to this user |
 | `GET  /api/repositories/{id}/status` | Index status |
 | `POST /api/repositories/{id}/index` | Enqueue indexing |
+| `POST /api/chat/intents` | What a prompt is asking for (ADR-012). Shares the chat rate limit, under its own key |
 | `POST /api/chat/messages` | Ask a question; returns the reply's stream URL. Rate limited per user (`CHAT_RATE_LIMIT_*`) |
 | `GET  /api/chat/messages/{id}/stream` | The answer as SSE — same cookie, no ticket (ADR-008 §7, ADR-011) |
 | `GET  /api/chat/conversations` | This user's conversations |

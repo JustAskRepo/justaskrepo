@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     infrastructure::{AppContext, http::middleware::CurrentUser},
     modules::indexing::{
-        GetIndexStatusQuery, IndexRepoCommand, IndexStatusResponse, ListIndexStatusesQuery,
-        handle_get_index_status, handle_index_repo, handle_list_index_statuses,
+        CheckIndexHeadsCommand, GetIndexStatusQuery, IndexRepoCommand, IndexStatusResponse,
+        ListIndexStatusesQuery, handle_check_index_heads, handle_get_index_status,
+        handle_index_repo, handle_list_index_statuses,
     },
     modules::installations::{
         ListUserRepositoriesQuery, RefreshUserInstallationsCommand, UserRepositoryResponse,
@@ -51,6 +52,7 @@ struct RepoSummary {
     default_branch: String,
     current_index_status: &'static str,
     last_indexed_commit_sha: Option<String>,
+    head_commit_sha: Option<String>,
     last_indexed_at: Option<String>,
 }
 
@@ -62,6 +64,10 @@ struct RepoSummary {
 ///
 /// A failed refresh is logged and ignored: the stored access is still the best
 /// answer available, and a GitHub outage should not blank someone's dashboard.
+///
+/// A deliberate refresh (`?refresh=1`) also asks GitHub where each indexed
+/// branch is now, so "is anything out of date?" is answered from GitHub rather
+/// than from the last sweep (ADR-010 decision 6).
 async fn list_repositories(
     State(ctx): State<AppContext>,
     Query(params): Query<ListParams>,
@@ -92,6 +98,24 @@ async fn list_repositories(
     )
     .await?;
 
+    if params.force() {
+        let checked = handle_check_index_heads(
+            CheckIndexHeadsCommand {
+                repository_ids: repositories.iter().map(|r| r.repository_id).collect(),
+            },
+            &ctx,
+        )
+        .await;
+        match checked {
+            Ok(heads) => tracing::debug!(
+                checked = heads.checked,
+                behind = heads.behind,
+                "branch heads checked on refresh"
+            ),
+            Err(error) => tracing::warn!(%error, "branch head check failed; serving last known"),
+        }
+    }
+
     let mut statuses: HashMap<RepositoryId, IndexStatusResponse> = handle_list_index_statuses(
         ListIndexStatusesQuery {
             repository_ids: repositories.iter().map(|r| r.repository_id).collect(),
@@ -117,10 +141,16 @@ async fn list_repositories(
 /// The row assembled from both modules. A repository `indexing` has no answer
 /// for is `never_indexed`, which is the true answer rather than a placeholder.
 fn summarise(repo: UserRepositoryResponse, status: Option<IndexStatusResponse>) -> RepoSummary {
-    let (current_index_status, last_indexed_commit_sha, last_indexed_at) = match status {
-        Some(s) => (s.status, s.last_indexed_commit_sha, s.last_indexed_at),
-        None => ("never_indexed", None, None),
-    };
+    let (current_index_status, last_indexed_commit_sha, head_commit_sha, last_indexed_at) =
+        match status {
+            Some(s) => (
+                s.status,
+                s.last_indexed_commit_sha,
+                s.head_commit_sha,
+                s.last_indexed_at,
+            ),
+            None => ("never_indexed", None, None, None),
+        };
     RepoSummary {
         repository_id: repo.repository_id.0.to_string(),
         owner_login: repo.owner_login,
@@ -130,6 +160,7 @@ fn summarise(repo: UserRepositoryResponse, status: Option<IndexStatusResponse>) 
         default_branch: repo.default_branch,
         current_index_status,
         last_indexed_commit_sha,
+        head_commit_sha,
         last_indexed_at: last_indexed_at.map(|t| t.to_rfc3339()),
     }
 }
@@ -196,6 +227,7 @@ struct RepoStatus {
     repository_id: String,
     current_index_status: &'static str,
     last_indexed_commit_sha: Option<String>,
+    head_commit_sha: Option<String>,
     last_indexed_at: Option<DateTime<Utc>>,
     last_index_job: Option<IndexJob>,
 }
@@ -227,6 +259,7 @@ async fn repository_status(
         repository_id: status.repository_id.0.to_string(),
         current_index_status: status.status,
         last_indexed_commit_sha: status.last_indexed_commit_sha,
+        head_commit_sha: status.head_commit_sha,
         last_indexed_at: status.last_indexed_at,
         last_index_job: status.last_job.map(|job| IndexJob {
             id: job.id.to_string(),

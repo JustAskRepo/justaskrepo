@@ -11,12 +11,14 @@
 use chrono::{DateTime, Utc};
 use tokio::task::JoinHandle;
 
-use crate::modules::indexing::application::commands::{index_repo, purge_installation_index};
+use crate::modules::indexing::application::commands::{
+    check_index_heads, index_repo, purge_installation_index, record_branch_head,
+};
 use crate::modules::indexing::application::events::{on_repo_installed, on_repo_uninstalled};
 use crate::modules::indexing::application::queries::{
     get_index_status, list_index_statuses, search_code,
 };
-use crate::modules::indexing::application::worker;
+use crate::modules::indexing::application::{freshness, worker};
 use crate::modules::installations::{RepoInstalledEvent, RepoUninstalledEvent};
 use crate::{
     infrastructure::AppContext,
@@ -54,10 +56,13 @@ pub async fn subscribe(ctx: &AppContext) -> Vec<JoinHandle<()>> {
     ]
 }
 
-/// Starts the job workers (ADR-010 decision 5). `main.rs` drains the handles
-/// with the event listeners; an aborted job is recovered by the stale sweep.
+/// Starts the job workers (ADR-010 decision 5) and the branch-head sweep
+/// (decision 6). `main.rs` drains the handles with the event listeners; an
+/// aborted job is recovered by the stale sweep.
 pub async fn run_workers(ctx: &AppContext) -> Vec<JoinHandle<()>> {
-    worker::start(ctx.clone()).await
+    let mut handles = worker::start(ctx.clone()).await;
+    handles.push(tokio::spawn(freshness::sweep(ctx.clone())));
+    handles
 }
 
 // ─── Commands ────────────────────────────────────────────────────────────────
@@ -120,6 +125,57 @@ pub async fn handle_purge_installation_index(
     purge_installation_index::run(cmd, &ctx.db, &ctx.indexing).await
 }
 
+// handle_record_branch_head──────────────────────────────────────────────────
+/// A branch moved: GitHub said so in a `push` delivery. Recorded only when the
+/// live index was built from that branch, which makes the repository `stale`.
+/// A repository with no index, or an index of another branch, is `tracked:
+/// false` and changes nothing.
+#[derive(Debug)]
+pub struct RecordBranchHeadCommand {
+    pub repository_id: RepositoryId,
+    /// The bare branch name, without `refs/heads/`.
+    pub branch: String,
+    pub is_default_branch: bool,
+    pub head_sha: String,
+}
+
+#[derive(Debug)]
+pub struct RecordBranchHeadResponse {
+    pub tracked: bool,
+}
+
+#[tracing::instrument(skip(ctx))]
+pub async fn handle_record_branch_head(
+    cmd: RecordBranchHeadCommand,
+    ctx: &AppContext,
+) -> Result<RecordBranchHeadResponse, AppError> {
+    record_branch_head::run(cmd, &ctx.db).await
+}
+
+// handle_check_index_heads───────────────────────────────────────────────────
+/// Asks GitHub where each repository's indexed branch is now, instead of
+/// waiting for the sweep. One request per repository; no authorization, like
+/// everything here — the caller checked the user may see them.
+#[derive(Debug)]
+pub struct CheckIndexHeadsCommand {
+    pub repository_ids: Vec<RepositoryId>,
+}
+
+#[derive(Debug)]
+pub struct CheckIndexHeadsResponse {
+    pub checked: usize,
+    /// Of those checked, how many have moved past their index.
+    pub behind: usize,
+}
+
+#[tracing::instrument(skip(ctx))]
+pub async fn handle_check_index_heads(
+    cmd: CheckIndexHeadsCommand,
+    ctx: &AppContext,
+) -> Result<CheckIndexHeadsResponse, AppError> {
+    check_index_heads::run(cmd, ctx).await
+}
+
 // ─── Queries ─────────────────────────────────────────────────────────────────
 
 /// The latest job, with live progress where it is known.
@@ -134,13 +190,17 @@ pub struct IndexJobSummary {
     pub pct: Option<u8>,
 }
 
-/// `status` is one of `never_indexed`, `queued`, `indexing`, `indexed` or
-/// `failed` — the strings the frontend's `IndexStatus` declares.
+/// `status` is one of `never_indexed`, `queued`, `indexing`, `indexed`,
+/// `stale` or `failed` — the strings the frontend's `IndexStatus` declares.
+/// `stale` means the indexed branch has moved past `last_indexed_commit_sha`.
 #[derive(Debug)]
 pub struct IndexStatusResponse {
     pub repository_id: RepositoryId,
     pub status: &'static str,
     pub last_indexed_commit_sha: Option<String>,
+    /// Where the indexed branch was last seen. Differs from the indexed commit
+    /// exactly when `status` is `stale` (or a job is running).
+    pub head_commit_sha: Option<String>,
     pub last_indexed_at: Option<DateTime<Utc>>,
     pub last_job: Option<IndexJobSummary>,
 }

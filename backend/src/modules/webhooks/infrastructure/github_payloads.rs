@@ -1,6 +1,9 @@
 use serde::Deserialize;
 
-use crate::shared_kernel::{error::AppError, types::InstallationId};
+use crate::shared_kernel::{
+    error::AppError,
+    types::{InstallationId, RepositoryId},
+};
 
 /// The only part of any `installation*` payload this module reads.
 ///
@@ -19,24 +22,71 @@ struct InstallationRef {
     id: i64,
 }
 
-/// What the dispatcher needs to know: which installation, and whether it still
-/// exists.
-#[derive(Debug, PartialEq, Eq)]
-pub(in crate::modules::webhooks) enum InstallationChange {
-    /// Re-read it from GitHub and replace what we hold.
-    Sync(InstallationId),
-    /// It is gone; nothing can be fetched.
-    Removed(InstallationId),
+/// The part of a `push` payload that says which branch moved, and where to.
+#[derive(Deserialize)]
+struct PushEnvelope {
+    #[serde(rename = "ref")]
+    git_ref: String,
+    after: String,
+    #[serde(default)]
+    deleted: bool,
+    repository: PushRepository,
 }
 
-/// Maps `(event, action)` onto the two things `installations` can be asked to do.
+#[derive(Deserialize)]
+struct PushRepository {
+    id: i64,
+    default_branch: String,
+}
+
+/// What the dispatcher needs to know.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::modules::webhooks) enum WebhookChange {
+    /// Re-read the installation from GitHub and replace what we hold.
+    Sync(InstallationId),
+    /// The installation is gone; nothing can be fetched.
+    Removed(InstallationId),
+    /// A branch now points at `head_sha`.
+    BranchPushed {
+        repository_id: RepositoryId,
+        branch: String,
+        is_default_branch: bool,
+        head_sha: String,
+    },
+}
+
+/// A push moves one branch. Tag pushes and branch deletions move nothing an
+/// index could be built from, so they are not changes.
+fn parse_push(body: &[u8]) -> Result<Option<WebhookChange>, AppError> {
+    let push: PushEnvelope = serde_json::from_slice(body).map_err(|error| {
+        tracing::warn!(%error, "push webhook body did not parse");
+        AppError::Validation("unparseable webhook payload".to_owned())
+    })?;
+    let Some(branch) = push.git_ref.strip_prefix("refs/heads/") else {
+        return Ok(None);
+    };
+    if push.deleted {
+        return Ok(None);
+    }
+    Ok(Some(WebhookChange::BranchPushed {
+        repository_id: RepositoryId(push.repository.id),
+        is_default_branch: branch == push.repository.default_branch,
+        branch: branch.to_owned(),
+        head_sha: push.after,
+    }))
+}
+
+/// Maps `(event, action)` onto what the owning module can be asked to do.
 ///
 /// `None` means "understood, nothing to do" — not an error. A webhook we choose
 /// to ignore must still be answered with a 2xx, or GitHub will retry it forever.
 pub(in crate::modules::webhooks) fn parse(
     event: &str,
     body: &[u8],
-) -> Result<Option<InstallationChange>, AppError> {
+) -> Result<Option<WebhookChange>, AppError> {
+    if event == "push" {
+        return parse_push(body);
+    }
     // Both event types carry the same `installation.id`, which is the only
     // field either branch needs.
     if event != "installation" && event != "installation_repositories" {
@@ -51,14 +101,14 @@ pub(in crate::modules::webhooks) fn parse(
     let id = InstallationId(envelope.installation.id);
 
     let change = match (event, envelope.action.as_str()) {
-        ("installation", "deleted") => Some(InstallationChange::Removed(id)),
+        ("installation", "deleted") => Some(WebhookChange::Removed(id)),
         // Everything else that can change a grant collapses to one action,
         // because after a re-fetch they are indistinguishable: created,
         // suspended, unsuspended, permissions accepted, repositories added or
         // removed. `installation.suspend` is included on purpose — suspension
         // is a state to record, never a delete.
         ("installation", "created" | "suspend" | "unsuspend" | "new_permissions_accepted")
-        | ("installation_repositories", "added" | "removed") => Some(InstallationChange::Sync(id)),
+        | ("installation_repositories", "added" | "removed") => Some(WebhookChange::Sync(id)),
         (_, action) => {
             tracing::debug!(%event, %action, "webhook action not acted on");
             None
@@ -78,7 +128,7 @@ mod tests {
 
     /// `AppError` has no `PartialEq`, so the Result is unwrapped here rather
     /// than compared.
-    fn parsed(event: &str, action: &str) -> Option<InstallationChange> {
+    fn parsed(event: &str, action: &str) -> Option<WebhookChange> {
         match parse(event, &body(action)) {
             Ok(change) => change,
             Err(error) => panic!("{event}.{action} did not parse: {error}"),
@@ -89,13 +139,13 @@ mod tests {
     fn deletion_is_the_only_action_that_removes() {
         assert_eq!(
             parsed("installation", "deleted"),
-            Some(InstallationChange::Removed(InstallationId(42)))
+            Some(WebhookChange::Removed(InstallationId(42)))
         );
     }
 
     #[test]
     fn every_other_grant_change_syncs() {
-        let expected = Some(InstallationChange::Sync(InstallationId(42)));
+        let expected = Some(WebhookChange::Sync(InstallationId(42)));
 
         for action in [
             "created",
@@ -122,8 +172,44 @@ mod tests {
     /// this into a 2xx so GitHub stops retrying it.
     #[test]
     fn unhandled_events_and_actions_are_not_errors() {
-        assert_eq!(parsed("push", "created"), None);
+        assert_eq!(parsed("pull_request", "opened"), None);
         assert_eq!(parsed("installation", "some_future_action"), None);
+    }
+
+    fn push(git_ref: &str, deleted: bool) -> Option<WebhookChange> {
+        let body = format!(
+            r#"{{"ref":"{git_ref}","after":"abc","deleted":{deleted},"repository":{{"id":7,"default_branch":"main"}}}}"#
+        );
+        match parse("push", body.as_bytes()) {
+            Ok(change) => change,
+            Err(error) => panic!("push did not parse: {error}"),
+        }
+    }
+
+    #[test]
+    fn branch_pushes_report_the_new_head() {
+        assert_eq!(
+            push("refs/heads/main", false),
+            Some(WebhookChange::BranchPushed {
+                repository_id: RepositoryId(7),
+                branch: "main".to_owned(),
+                is_default_branch: true,
+                head_sha: "abc".to_owned(),
+            })
+        );
+        assert!(matches!(
+            push("refs/heads/dev", false),
+            Some(WebhookChange::BranchPushed {
+                is_default_branch: false,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn tags_and_deletions_are_not_branch_moves() {
+        assert_eq!(push("refs/tags/v1", false), None);
+        assert_eq!(push("refs/heads/main", true), None);
     }
 
     #[test]

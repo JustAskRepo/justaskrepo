@@ -4,9 +4,9 @@ import type { FriendlyError } from "@/lib/errors";
 export type RepoFilter = IndexStatus | "attention" | "all";
 
 /**
- * What the user asked for, resolved against their repositories. This is the
- * seam the backend `assistant` module replaces: today `parseIntent` produces it
- * locally; later a tool call does, and nothing below this type changes.
+ * What the user asked for, resolved against their repositories. The backend
+ * router produces it (`POST /api/chat/intents`, ADR-012); `parseIntent` is the
+ * local fallback when the router is slow or unreachable.
  */
 export type Intent =
   | { kind: "list"; filter: RepoFilter }
@@ -17,6 +17,7 @@ export type Intent =
   | { kind: "ask"; repoIds: string[]; question: string }
   | { kind: "newChat" }
   | { kind: "history" }
+  | { kind: "say"; text: string }
   | { kind: "help" };
 
 /**

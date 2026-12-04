@@ -18,7 +18,7 @@ use crate::modules::chat::application::commands::{
 };
 use crate::modules::chat::application::events::on_repo_uninstalled;
 use crate::modules::chat::application::queries::{
-    get_conversation, get_reply_context, list_conversations,
+    get_conversation, get_prompt_intent, get_reply_context, list_conversations,
 };
 use crate::modules::installations::RepoUninstalledEvent;
 use crate::{
@@ -282,4 +282,63 @@ pub async fn handle_get_conversation(
     ctx: &AppContext,
 ) -> Result<ConversationResponse, AppError> {
     get_conversation::run(query, &ctx.db).await
+}
+
+// handle_get_prompt_intent───────────────────────────────────────────────────
+/// What a prompt in the app's single input box is asking for (ADR-012): a
+/// question about code, or one of the app's actions. Gemini picks one tool;
+/// repository names it gives are matched against `repositories` and dropped if
+/// they match nothing, so only repositories the caller listed can come back.
+///
+/// Nothing is done here. The client acts on the intent, which keeps costly
+/// actions behind its confirmation step.
+#[derive(Debug)]
+pub struct GetPromptIntentQuery {
+    pub prompt: String,
+    /// The user's repositories, as the caller verified them.
+    pub repositories: Vec<IntentRepository>,
+    pub focused_repository_id: Option<RepositoryId>,
+    pub in_conversation: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct IntentRepository {
+    pub repository_id: RepositoryId,
+    pub full_name: RepoFullName,
+    /// One of the index status strings, e.g. `indexed` or `stale`.
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptIntentResponse {
+    /// `filter` is `all`, `indexed`, `never_indexed`, `stale`, `failed`,
+    /// `indexing` or `attention`.
+    List {
+        filter: &'static str,
+    },
+    Status {
+        repository_ids: Vec<RepositoryId>,
+    },
+    Index {
+        repository_ids: Vec<RepositoryId>,
+    },
+    Install,
+    Refresh,
+    Ask {
+        repository_ids: Vec<RepositoryId>,
+        question: String,
+    },
+    NewChat,
+    History,
+    Reply {
+        text: String,
+    },
+}
+
+#[tracing::instrument(skip(ctx, query), fields(repositories = query.repositories.len()))]
+pub async fn handle_get_prompt_intent(
+    query: GetPromptIntentQuery,
+    ctx: &AppContext,
+) -> Result<PromptIntentResponse, AppError> {
+    get_prompt_intent::run(query, &ctx.chat).await
 }

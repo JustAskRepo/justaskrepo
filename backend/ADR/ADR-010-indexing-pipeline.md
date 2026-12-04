@@ -56,6 +56,24 @@ listeners. Each polls for work every few seconds when idle. A job whose heartbea
 than the stale threshold is returned to `queued` (up to three attempts), which is how a
 crash mid-job recovers.
 
+**6. Staleness is the indexed commit compared with the branch head, which is tracked
+three ways.**
+
+`repository_index` records `head_sha` and `head_checked_at` beside the indexed
+`commit_sha`. When the two differ, the repository is `stale`: its index still answers, but
+from older code. The head is updated by:
+
+- **Push webhooks.** The `webhooks` dispatcher sends `RecordBranchHeadCommand`. It is
+  recorded only when the push is to the indexed ref (`HEAD` means the default branch), so a
+  push to a feature branch changes nothing.
+- **A periodic sweep.** Every minute, a task claims up to 20 repositories whose head was
+  last checked more than `INDEXING_HEAD_CHECK_INTERVAL_SECS` ago (default 30 minutes), using
+  `FOR UPDATE SKIP LOCKED`, and resolves their ref through the GitHub API.
+- **On request.** `GET /api/repositories?refresh=1` checks the user's indexed repositories
+  at once (`CheckIndexHeadsCommand`).
+
+Staleness is reported, not acted on: re-indexing stays a user decision.
+
 ## Rationale
 
 **Postgres over Valkey for the queue (1).** A job has a status the UI reads, a history the
@@ -96,6 +114,14 @@ extraction path in §10 already names `indexing` as the first module to move out
 does, these tasks become a separate process reading the same table — the queue needs no
 redesign, which is the other half of the argument for decision 1.
 
+**Three head sources (6)** because each one covers a gap in the others. Webhooks are
+immediate but cannot reach a developer's machine, and a delivery can be lost. The sweep
+needs no webhook and bounds how out of date the head can be, at one API call per
+repository per interval. A refresh lets the user who has just pushed see the change
+without waiting. Recording the head, rather than queueing a job on every push, keeps
+embedding cost under the user's control: a busy repository would otherwise re-embed on
+every commit.
+
 ## Consequences
 
 - **Positive:** A job is never lost between two stores; the table answers "what happened to
@@ -111,6 +137,9 @@ redesign, which is the other half of the argument for decision 1.
 - **Mitigation:** Cleanup is retried by the next successful job for the same repository,
   which deletes every generation that is not current rather than only the one before it.
 
+- **Negative:** Freshness needs the App subscribed to `push` events. Without that, the
+  sweep alone limits detection to one interval.
+
 ## Review Trigger
 
 - `indexing` moves out of the main process (ARCHITECTURE.md §10).
@@ -118,3 +147,5 @@ redesign, which is the other half of the argument for decision 1.
 - Incremental indexing is built, which revisits decision 3.
 - Retrieval quality needs more than one vector per chunk (hybrid search), which revisits
   the payload shape in decision 4.
+- Users ask for indexes that follow their branch automatically, which turns decision 6's
+  report into a trigger (opt-in auto re-index, then incremental indexing).

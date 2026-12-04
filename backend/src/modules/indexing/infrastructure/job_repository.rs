@@ -31,6 +31,7 @@ pub(in crate::modules::indexing) struct JobRecord {
 pub(in crate::modules::indexing) struct LiveIndex {
     pub(in crate::modules::indexing) repository_id: RepositoryId,
     pub(in crate::modules::indexing) commit_sha: String,
+    pub(in crate::modules::indexing) head_sha: Option<String>,
     pub(in crate::modules::indexing) indexed_at: DateTime<Utc>,
 }
 
@@ -143,7 +144,7 @@ pub(in crate::modules::indexing) async fn live_indexes(
 ) -> Result<Vec<LiveIndex>, AppError> {
     let rows = sqlx::query!(
         r#"
-        SELECT repository_id, commit_sha, indexed_at
+        SELECT repository_id, commit_sha, head_sha, indexed_at
         FROM repository_index
         WHERE repository_id = ANY($1)
         "#,
@@ -158,6 +159,7 @@ pub(in crate::modules::indexing) async fn live_indexes(
         .map(|r| LiveIndex {
             repository_id: RepositoryId(r.repository_id),
             commit_sha: r.commit_sha,
+            head_sha: r.head_sha,
             indexed_at: r.indexed_at,
         })
         .collect())
@@ -302,14 +304,17 @@ pub(in crate::modules::indexing) async fn complete(
     sqlx::query!(
         r#"
         INSERT INTO repository_index
-            (repository_id, installation_id, current_job_id, commit_sha, chunk_count, indexed_at)
-        VALUES ($1, $2, $3, $4, $5, now())
+            (repository_id, installation_id, current_job_id, commit_sha, chunk_count, indexed_at,
+             head_sha, head_checked_at)
+        VALUES ($1, $2, $3, $4, $5, now(), $4, now())
         ON CONFLICT (repository_id) DO UPDATE SET
             installation_id = EXCLUDED.installation_id,
             current_job_id = EXCLUDED.current_job_id,
             commit_sha = EXCLUDED.commit_sha,
             chunk_count = EXCLUDED.chunk_count,
-            indexed_at = EXCLUDED.indexed_at
+            indexed_at = EXCLUDED.indexed_at,
+            head_sha = EXCLUDED.head_sha,
+            head_checked_at = EXCLUDED.head_checked_at
         "#,
         job.repository_id.0,
         job.installation_id.0,
@@ -399,4 +404,124 @@ pub(in crate::modules::indexing) async fn current_generations(
         .into_iter()
         .map(|r| (RepositoryId(r.repository_id), IndexJobId(r.current_job_id)))
         .collect())
+}
+
+/// A live index whose branch head is due a check, with what is needed to ask
+/// GitHub where that branch is now.
+pub(in crate::modules::indexing) struct HeadCheck {
+    pub(in crate::modules::indexing) repository_id: RepositoryId,
+    pub(in crate::modules::indexing) installation_id: InstallationId,
+    pub(in crate::modules::indexing) full_name: RepoFullName,
+    pub(in crate::modules::indexing) git_ref: String,
+    pub(in crate::modules::indexing) commit_sha: String,
+}
+
+/// Claims up to `limit` live indexes not checked for `older_than_secs`, by
+/// stamping them checked now. Stamping first means two sweepers never check
+/// the same repository, and a check that then fails waits a full interval
+/// rather than retrying in a hot loop.
+pub(in crate::modules::indexing) async fn claim_head_checks(
+    older_than_secs: f64,
+    limit: i64,
+    db: &PgPool,
+) -> Result<Vec<HeadCheck>, AppError> {
+    let rows = sqlx::query!(
+        r#"
+        WITH due AS (
+            SELECT repository_id FROM repository_index
+            WHERE head_checked_at IS NULL
+               OR head_checked_at < now() - make_interval(secs => $1)
+            ORDER BY head_checked_at NULLS FIRST
+            LIMIT $2
+            FOR UPDATE SKIP LOCKED
+        )
+        UPDATE repository_index ri SET head_checked_at = now()
+        FROM due, index_jobs j
+        WHERE ri.repository_id = due.repository_id AND j.id = ri.current_job_id
+        RETURNING ri.repository_id, ri.installation_id, j.full_name, j.git_ref, ri.commit_sha
+        "#,
+        older_than_secs,
+        limit
+    )
+    .fetch_all(db)
+    .await
+    .map_err(AppError::internal)?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| HeadCheck {
+            repository_id: RepositoryId(r.repository_id),
+            installation_id: InstallationId(r.installation_id),
+            full_name: RepoFullName(r.full_name),
+            git_ref: r.git_ref,
+            commit_sha: r.commit_sha,
+        })
+        .collect())
+}
+
+/// The same, for named repositories regardless of when they were last checked.
+pub(in crate::modules::indexing) async fn head_checks_for(
+    repository_ids: &[i64],
+    db: &PgPool,
+) -> Result<Vec<HeadCheck>, AppError> {
+    let rows = sqlx::query!(
+        r#"
+        UPDATE repository_index ri SET head_checked_at = now()
+        FROM index_jobs j
+        WHERE ri.repository_id = ANY($1) AND j.id = ri.current_job_id
+        RETURNING ri.repository_id, ri.installation_id, j.full_name, j.git_ref, ri.commit_sha
+        "#,
+        repository_ids
+    )
+    .fetch_all(db)
+    .await
+    .map_err(AppError::internal)?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| HeadCheck {
+            repository_id: RepositoryId(r.repository_id),
+            installation_id: InstallationId(r.installation_id),
+            full_name: RepoFullName(r.full_name),
+            git_ref: r.git_ref,
+            commit_sha: r.commit_sha,
+        })
+        .collect())
+}
+
+/// The ref the live index of a repository was built from, if it has one.
+pub(in crate::modules::indexing) async fn indexed_ref(
+    repository_id: RepositoryId,
+    db: &PgPool,
+) -> Result<Option<String>, AppError> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT j.git_ref FROM repository_index ri
+        JOIN index_jobs j ON j.id = ri.current_job_id
+        WHERE ri.repository_id = $1
+        "#,
+        repository_id.0
+    )
+    .fetch_optional(db)
+    .await
+    .map_err(AppError::internal)
+}
+
+pub(in crate::modules::indexing) async fn record_head(
+    repository_id: RepositoryId,
+    head_sha: &str,
+    db: &PgPool,
+) -> Result<(), AppError> {
+    sqlx::query!(
+        r#"
+        UPDATE repository_index SET head_sha = $2, head_checked_at = now()
+        WHERE repository_id = $1
+        "#,
+        repository_id.0,
+        head_sha
+    )
+    .execute(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(())
 }

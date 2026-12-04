@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT repository_id, commit_sha, indexed_at\n        FROM repository_index\n        WHERE repository_id = ANY($1)\n        ",
+  "query": "\n        SELECT repository_id, commit_sha, head_sha, indexed_at\n        FROM repository_index\n        WHERE repository_id = ANY($1)\n        ",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "head_sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "head_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "indexed_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -45,8 +56,9 @@
     "nullable": [
       false,
       false,
+      true,
       false
     ]
   },
-  "hash": "f7f3e4b10ceeb4aacbcc917ce7addec9f3715074f042d37e48f6554722cd5f91"
+  "hash": "47452e8146e7c59e9d58e53757ddd8c2b780b2837f9c28b969fd2861608fea2e"
 }
