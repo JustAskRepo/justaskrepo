@@ -1,0 +1,97 @@
+import { needsAttention } from "@/features/repos/status";
+import type { RepoSummary } from "@/types/api";
+import type { Intent, RepoFilter } from "@/features/agent/types";
+
+/**
+ * Local, keyword-based stand-in for the backend agent. Deliberately dumb and
+ * deterministic: it exists so the conversational shell can ship before the
+ * `assistant` module does, and it is replaced wholesale when tool-calling lands.
+ */
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function namePattern(name: string): RegExp {
+  return new RegExp(`(?<![\\w-])${escape(name.toLowerCase())}(?![\\w-])`);
+}
+
+export function findRepo(token: string, repos: readonly RepoSummary[]): RepoSummary | undefined {
+  const t = token.toLowerCase();
+  return (
+    repos.find((r) => r.full_name.toLowerCase() === t) ??
+    repos.find((r) => r.name.toLowerCase() === t)
+  );
+}
+
+/** `@mentions` win; bare repo names are only read when there are none. */
+export function mentionedRepos(text: string, repos: readonly RepoSummary[]): string[] {
+  const ids = new Set<string>();
+  for (const [, token] of text.matchAll(/@([\w.-]+(?:\/[\w.-]+)?)/g)) {
+    const repo = findRepo(token, repos);
+    if (repo) ids.add(repo.repository_id);
+  }
+  if (ids.size > 0) return [...ids];
+
+  const lower = text.toLowerCase();
+  for (const repo of repos) {
+    if (namePattern(repo.full_name).test(lower) || namePattern(repo.name).test(lower)) {
+      ids.add(repo.repository_id);
+    }
+  }
+  return [...ids];
+}
+
+function filterIn(t: string): RepoFilter | null {
+  if (/\bstale\b/.test(t)) return "stale";
+  if (/\bfail(ed|ing)?\b/.test(t)) return "failed";
+  if (/\b(never|unindexed|not indexed)\b/.test(t)) return "never_indexed";
+  if (/\b(attention|outdated|behind|broken)\b/.test(t)) return "attention";
+  if (/\b(in progress|running|queued)\b/.test(t)) return "indexing";
+  return null;
+}
+
+export function matchesFilter(repo: RepoSummary, filter: RepoFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "attention") return needsAttention(repo.current_index_status);
+  if (filter === "indexing") {
+    return repo.current_index_status === "indexing" || repo.current_index_status === "queued";
+  }
+  return repo.current_index_status === filter;
+}
+
+export function parseIntent(
+  text: string,
+  repos: readonly RepoSummary[],
+  contextRepoId: string | null,
+): Intent {
+  const t = text.toLowerCase().trim();
+  const mentioned = mentionedRepos(text, repos);
+  const target = mentioned.length > 0 ? mentioned : contextRepoId ? [contextRepoId] : [];
+  const filter = filterIn(t);
+
+  if (/^(help|\?|what can you do)/.test(t)) return { kind: "help" };
+
+  if (/\b(add|install|connect)\b.*\b(repos?|repositor\w*|github app|app)\b/.test(t)) {
+    return { kind: "install" };
+  }
+
+  if (/^(refresh|sync|reload)\b/.test(t)) return { kind: "refresh" };
+
+  if (/^(please\s+)?(re-?index|index|rebuild|re-?run)\b/.test(t) || /\bre-?index\b/.test(t)) {
+    const repoIds =
+      /\b(all|everything|every repo)\b/.test(t)
+        ? repos.map((r) => r.repository_id)
+        : filter && mentioned.length === 0
+          ? repos.filter((r) => matchesFilter(r, filter)).map((r) => r.repository_id)
+          : target;
+    return { kind: "index", repoIds, confirmed: false };
+  }
+
+  const asksStatus = /\b(status|progress|state)\b|\bis\b.*\bindexed\b|\bhow('s| is)\b.*\b(doing|going)\b/.test(t);
+  if (asksStatus && target.length > 0) return { kind: "status", repoIds: target };
+
+  if (/\b(repos|repositories|list)\b/.test(t) || (filter && mentioned.length === 0) || asksStatus) {
+    return { kind: "list", filter: filter ?? "all" };
+  }
+
+  return { kind: "ask", repoId: target[0] ?? null, question: text.trim() };
+}

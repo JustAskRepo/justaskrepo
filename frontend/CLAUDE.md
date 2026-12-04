@@ -15,13 +15,12 @@ frontend/
     layout.tsx                       # root layout (static)
     page.tsx                         # marketing landing ("/") — static
     (auth)/login/page.tsx            # GitHub OAuth entry — static
-    dashboard/page.tsx               # "use client": fetches + lists repos
-    repos/page.tsx                   # "use client": repo detail, reads ?id=
-    repos/chat/page.tsx              # "use client": chat island, reads ?id=
+    dashboard/page.tsx               # "use client": the app — one conversation (Axum's post-login redirect)
   components/                        # dumb, reusable presentational components
   features/                          # feature-scoped UI + logic
-    repos/{RepoList,RepoStatusBadge,IndexButton}.tsx
-    chat/{ChatWindow.tsx,useChatSocket.ts}
+    agent/                           # thread, prompt bar, reply blocks, intent → action
+    repos/{useRepos.ts,status.ts,RepoStatusBadge.tsx}
+    chat/useChatSocket.ts            # SSE transport scaffold, unused until chat is live
   lib/                               # client-only helpers
     api-client.ts                    # typed fetch -> Axum /api/*, + auth URLs
     format.ts
@@ -59,12 +58,16 @@ for any of them, you've drifted from the plan — the answer lives in Axum, not 
    - Pure formatting/util helpers → `lib/`.
 4. **Runtime-dynamic ids travel as query params, not route segments.** Export pre-renders one
    HTML file per route at build time; a `[id]` segment would require `generateStaticParams` over
-   ids we can't know then. So repo detail/chat are `repos/page.tsx` + `repos/chat/page.tsx` read
-   via `useSearchParams().get("id")` — wrapped in `<Suspense>` (required for `useSearchParams` in
-   export). Link as `/repos?id=…` and `/repos/chat?id=…`.
+   ids we can't know then. Read them with `useSearchParams().get("id")` wrapped in `<Suspense>`
+   (required for `useSearchParams` in export).
 5. **Client by default here — but keep pages thin.** Pages that read data or params are
    `"use client"`. Static content (landing, login, layout) stays a Server Component so it's
    pre-rendered with no JS shipped. Push `"use client"` to the smallest island that needs it.
 6. **Deep-link/refresh recovery is the backend's job.** `trailingSlash: true` emits
    `route/index.html`; Axum's `ServeDir` falls back to `out/index.html` so a hard refresh on a
    client route doesn't 404. Don't try to solve routing recovery in Next.
+7. **The UI is conversational.** Actions are asked for in the prompt bar and answered inline as
+   reply blocks (`features/agent/types.ts`), not reached through pages and buttons. A button belongs
+   in a reply only where a prompt can't act — a navigation to GitHub — or to confirm something
+   costly. `features/agent/intents.ts` is a local stand-in; the backend agent replaces it and the
+   `Intent`/`Block` types are the seam.

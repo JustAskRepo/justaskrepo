@@ -11,11 +11,12 @@ const POLL_MS = 5000;
 export interface ReposState {
   repos: RepoSummary[] | null;
   error: Error | null;
-  /** A user-triggered refresh is in flight (drives the button spinner). */
+  /** A user-triggered refresh is in flight. */
   refreshing: boolean;
   /** Epoch ms of the last successful load. */
   lastUpdated: number | null;
-  refresh: () => void;
+  /** Forces a GitHub re-read; resolves with the fresh list, or null on failure. */
+  refresh: () => Promise<RepoSummary[] | null>;
 }
 
 /**
@@ -36,15 +37,19 @@ export function useRepos(): ReposState {
   // State is committed from the promise's callbacks rather than straight-line
   // in the effect body, so mounting never cascades a synchronous re-render.
   const commit = useCallback((data: RepoSummary[]) => {
-    if (!alive.current) return;
-    setRepos(data);
-    setError(null);
-    setLastUpdated(Date.now());
+    if (alive.current) {
+      setRepos(data);
+      setError(null);
+      setLastUpdated(Date.now());
+    }
+    return data;
   }, []);
 
   const fail = useCallback((err: unknown) => {
-    if (!alive.current) return;
-    setError(err instanceof Error ? err : new Error("Failed to load repositories"));
+    if (alive.current) {
+      setError(err instanceof Error ? err : new Error("Failed to load repositories"));
+    }
+    return null;
   }, []);
 
   // `force` separates a button press from a poll: only the former asks Axum to
@@ -72,7 +77,7 @@ export function useRepos(): ReposState {
 
   const refresh = useCallback(() => {
     setRefreshing(true);
-    void load(true).finally(() => {
+    return load(true).finally(() => {
       if (alive.current) setRefreshing(false);
     });
   }, [load]);

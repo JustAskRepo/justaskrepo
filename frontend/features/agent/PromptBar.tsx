@@ -1,0 +1,150 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { RepoSummary } from "@/types/api";
+
+const MENTION = /@([\w.-]*)$/;
+
+/**
+ * The one input. Enter sends, Shift+Enter breaks the line, `@` picks a
+ * repository to focus on, and `/` anywhere on the page jumps back here.
+ */
+export default function PromptBar({
+  repos,
+  contextRepoId,
+  onContextChange,
+  onSubmit,
+}: {
+  repos: RepoSummary[];
+  contextRepoId: string | null;
+  onContextChange: (repoId: string | null) => void;
+  onSubmit: (prompt: string) => void;
+}) {
+  const [value, setValue] = useState("");
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const fragment = MENTION.exec(value)?.[1];
+  const options =
+    fragment === undefined || dismissed === value
+      ? []
+      : repos.filter((r) => r.full_name.toLowerCase().includes(fragment.toLowerCase())).slice(0, 6);
+  const highlighted = Math.min(active, Math.max(options.length - 1, 0));
+  const context = repos.find((r) => r.repository_id === contextRepoId);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (e.key !== "/" || target.closest("input, textarea, [contenteditable]")) return;
+      e.preventDefault();
+      inputRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  function update(next: string) {
+    setValue(next);
+    setActive(0);
+    const el = inputRef.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+    }
+  }
+
+  function choose(repo: RepoSummary) {
+    onContextChange(repo.repository_id);
+    update(value.replace(MENTION, ""));
+    inputRef.current?.focus();
+  }
+
+  function send() {
+    if (!value.trim()) return;
+    onSubmit(value);
+    update("");
+  }
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (options.length > 0) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        setActive((highlighted + step + options.length) % options.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        choose(options[highlighted]);
+        return;
+      }
+      if (e.key === "Escape") {
+        setDismissed(value);
+        return;
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      send();
+    }
+  }
+
+  return (
+    <div className="relative">
+      {options.length > 0 && (
+        <ul
+          id="repo-picker"
+          role="listbox"
+          aria-label="Repositories"
+          className="panel-in absolute bottom-[calc(100%+0.5rem)] left-0 w-full max-w-sm overflow-hidden rounded-xl border border-white/10 bg-bg-soft py-1 shadow-2xl"
+        >
+          {options.map((repo, i) => (
+            <li
+              key={repo.repository_id}
+              id={`repo-option-${i}`}
+              role="option"
+              aria-selected={i === highlighted}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                choose(repo);
+              }}
+              className={`cursor-pointer truncate px-3 py-2 text-sm ${i === highlighted ? "bg-white/8 text-ink" : "text-muted"}`}
+            >
+              {repo.full_name}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="glass flex flex-col gap-2 rounded-2xl px-3 py-2.5 focus-within:border-accent/40">
+        {context && (
+          <span className="inline-flex w-fit items-center gap-1 rounded-md bg-accent/15 py-0.5 pl-2 pr-1 text-xs text-ink">
+            @{context.name}
+            <button
+              type="button"
+              onClick={() => onContextChange(null)}
+              aria-label={`Stop focusing on ${context.full_name}`}
+              className="rounded px-1 text-muted hover:text-ink"
+            >
+              ×
+            </button>
+          </span>
+        )}
+        <textarea
+          ref={inputRef}
+          rows={1}
+          value={value}
+          onChange={(e) => update(e.target.value)}
+          onKeyDown={onKeyDown}
+          autoFocus
+          aria-label="Ask or tell JustAskRepo what to do"
+          aria-controls={options.length > 0 ? "repo-picker" : undefined}
+          aria-activedescendant={options.length > 0 ? `repo-option-${highlighted}` : undefined}
+          placeholder={context ? `Ask about ${context.name}…` : "Ask, index, add a repo… (@ to pick a repo)"}
+          className="w-full resize-none bg-transparent px-1 text-[15px] text-ink outline-none placeholder:text-faint"
+        />
+      </div>
+    </div>
+  );
+}

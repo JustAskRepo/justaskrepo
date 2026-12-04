@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import GitHubButton from "@/components/github-button";
 import Avatar from "@/features/session/Avatar";
 import IndexHalo, { haloSummary } from "@/features/session/IndexHalo";
 import SessionPanel from "@/features/session/SessionPanel";
@@ -54,13 +53,9 @@ export default function AccountOrb({
     return <span className="skeleton block rounded-full" style={{ width: ORB, height: ORB }} />;
   }
 
-  if (status === "signedOut") {
-    return <GitHubButton size="sm" />;
-  }
-
-  // "unavailable" — we don't know who this is, and the connection pill beside
-  // us is already saying why. Two reports of one outage is one too many.
-  if (status === "unavailable" || me === null) {
+  // Signed out: the conversation offers sign-in itself, so the header stays
+  // quiet. "Unavailable": the status line beside us already says why.
+  if (status === "signedOut" || status === "unavailable" || me === null) {
     return null;
   }
 
