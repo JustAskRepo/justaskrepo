@@ -67,7 +67,13 @@ pub(crate) async fn run(
     Ok(match resolve(&tool, &args, prompt, situation) {
         PromptIntent::List { filter } => PromptIntentResponse::List { filter },
         PromptIntent::Status { repository_ids } => PromptIntentResponse::Status { repository_ids },
-        PromptIntent::Index { repository_ids } => PromptIntentResponse::Index { repository_ids },
+        PromptIntent::Index {
+            repository_ids,
+            branch,
+        } => PromptIntentResponse::Index {
+            repository_ids,
+            branch,
+        },
         PromptIntent::SetAutoReindex {
             repository_ids,
             enabled,

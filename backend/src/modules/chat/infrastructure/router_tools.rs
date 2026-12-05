@@ -46,6 +46,10 @@ pub(in crate::modules::chat) fn declarations() -> Value {
                         "type": "string",
                         "enum": ["all", "stale", "failed", "never_indexed", "attention"],
                         "description": "Only when the user asks for a group by state, as in \"re-index everything\" or \"the stale ones\"; attention means stale or failed. Leave it out otherwise, a bare \"re-index\" included."
+                    },
+                    "branch": {
+                        "type": "string",
+                        "description": "Only when the user names a branch to index, as in \"index the dev branch\": the name as written, or default for \"the default branch\". Leave it out otherwise."
                     }
                 }
             }

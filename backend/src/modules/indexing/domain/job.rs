@@ -177,6 +177,7 @@ impl IndexStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FailureReason {
     SourceUnavailable,
+    BranchMissing,
     TooLarge,
     NothingToIndex,
     EmbeddingUnavailable,
@@ -188,6 +189,9 @@ impl fmt::Display for FailureReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::SourceUnavailable => "Couldn't download the repository from GitHub.",
+            Self::BranchMissing => {
+                "The branch is no longer on GitHub. Index another, or the default branch."
+            }
             Self::TooLarge => "The repository is larger than the indexing limit.",
             Self::NothingToIndex => "No indexable source files were found.",
             Self::EmbeddingUnavailable => "The embedding service didn't respond. Try again later.",

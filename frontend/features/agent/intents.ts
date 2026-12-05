@@ -19,7 +19,7 @@ export function fromWire(wire: WireIntent): Intent | null {
     case "status":
       return { kind: "status", repoIds: wire.repository_ids };
     case "index":
-      return { kind: "index", repoIds: wire.repository_ids, confirmed: false };
+      return { kind: "index", repoIds: wire.repository_ids, branch: wire.branch ?? null, confirmed: false };
     case "set_auto_reindex":
       return { kind: "autoReindex", repoIds: wire.repository_ids, enabled: wire.enabled };
     case "ask":
@@ -82,6 +82,35 @@ function filterIn(t: string): RepoFilter | null {
   return null;
 }
 
+/** Words that sit where a branch name would and are not one: "the branch of", "a branch". */
+const NOT_BRANCHES = new Set([
+  ...["the", "a", "an", "this", "that", "its", "which", "same", "current", "another", "other"],
+  ...["of", "to", "for", "on", "in", "named", "called"],
+  ...["index", "reindex", "re-index", "rebuild", "use", "switch", "follow", "track"],
+]);
+
+/**
+ * A branch the prompt names — "the dev branch", "branch release/2" — as
+ * written, or `"default"` for the default branch. Mentions are dropped first
+ * so `@owner/repo` is never read as one.
+ */
+export function branchIn(text: string): string | null {
+  const plain = text.replace(/@\S+/g, " ");
+  for (const pattern of [/\b(?:the\s+)?(\w[\w./-]*)\s+branch\b/i, /\bbranch\s+(?:named\s+|called\s+)?(\w[\w./-]*)/i]) {
+    const name = plain.match(pattern)?.[1]?.replace(/[./]+$/, "");
+    if (name && !NOT_BRANCHES.has(name.toLowerCase())) {
+      return name.toLowerCase() === "default" ? "default" : name;
+    }
+  }
+  return null;
+}
+
+/** The `branch` to send for one repository: none to keep its own, its real name for "default". */
+export function branchFor(repo: RepoSummary, branch: string | null): string | undefined {
+  if (branch === null) return undefined;
+  return branch === "default" ? repo.default_branch : branch;
+}
+
 export function matchesFilter(repo: RepoSummary, filter: RepoFilter): boolean {
   if (filter === "all") return true;
   if (filter === "attention") return needsAttention(repo.current_index_status);
@@ -140,7 +169,7 @@ export function parseIntent(
         : filter && mentioned.length === 0
           ? repos.filter((r) => matchesFilter(r, filter)).map((r) => r.repository_id)
           : target;
-    return { kind: "index", repoIds, confirmed: false };
+    return { kind: "index", repoIds, branch: branchIn(text), confirmed: false };
   }
 
   const asksStatus = /\b(status|progress|state)\b|\bis\b.*\bindexed\b|\bhow('s| is)\b.*\b(doing|going)\b/.test(t);

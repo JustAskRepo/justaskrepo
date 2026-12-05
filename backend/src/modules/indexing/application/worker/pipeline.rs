@@ -71,7 +71,12 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
             let sha =
                 github_source::resolve_commit(&job.full_name, &job.git_ref, &token, &indexing.http)
                     .await
-                    .map_err(because(FailureReason::SourceUnavailable))?;
+                    .map_err(|error| match error {
+                        AppError::NotFound { resource: "branch" } => {
+                            because(FailureReason::BranchMissing)(error)
+                        }
+                        _ => because(FailureReason::SourceUnavailable)(error),
+                    })?;
             if !job_repository::set_commit(lease, &sha, db)
                 .await
                 .map_err(because(FailureReason::Internal))?

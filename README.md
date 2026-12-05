@@ -64,7 +64,7 @@ Every module has the same four layers — `api.rs`, `domain/`, `application/`, `
 ## How it works
 
 1. **Connect** — install the GitHub App on a repository for fine-grained, per-install access.
-2. **Index** — the `indexing` module clones the repo, parses source with Tree-sitter into AST-aware chunks that respect function and module boundaries, and generates embeddings via the Gemini Embeddings API.
+2. **Index** — the default branch, or any branch you name ("index the dev branch of @repo"). The `indexing` module clones the repo, parses source with Tree-sitter into AST-aware chunks that respect function and module boundaries, and generates embeddings via the Gemini Embeddings API.
 3. **Store** — chunks and their vectors land in Qdrant; metadata lives in PostgreSQL. Indexing jobs are queued in PostgreSQL and run by in-process workers off the request path; Valkey holds live job progress, sessions, and cached GitHub tokens (ADR-010).
 4. **Retrieve** — queries run through a hybrid pipeline combining BM25 keyword matching with vector similarity, returning semantically coherent code units.
 5. **Answer** — retrieved context grounds a Gemini-powered chat interface that responds with relevant code.

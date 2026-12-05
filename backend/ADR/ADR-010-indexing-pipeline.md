@@ -140,7 +140,32 @@ Two rules keep it from looping:
 The job reads the branch when it runs, so it indexes the newest commit rather than the
 one that set it off.
 
+**7. A repository has one index, on a branch the user chooses.**
+
+`IndexRepoCommand.branch` is a `BranchChoice`:
+
+- **`Current`:** the branch the live index follows, or the default branch when there is no
+  index. This is what a bare "re-index" and `POST …/index` with no body mean, so
+  re-indexing never moves an index off the branch someone chose.
+- **`Default`:** stored as `HEAD` and resolved when each job runs, so the index follows the
+  default branch through a rename. The route turns the default branch's own name into this.
+- **`Named(branch)`:** must pass git's ref-name rules, and must not contain `#` or `%`,
+  because it goes into a GitHub URL path. It is also checked with GitHub before the job is
+  queued. A branch GitHub doesn't have is a `422` that says so.
+
+Indexing another branch replaces the index, as any re-index does. Head tracking, staleness
+and automatic re-indexing then follow the new branch (decision 6). If the branch is deleted
+before a job runs, the job fails with a reason that says the branch is gone.
+
 ## Rationale
+
+**One index per repository (7).** An index per branch would multiply storage and quota
+for a question nobody here has asked, which is comparing branches. One switchable index
+keeps the model unchanged: one row, one generation, one head. Switching costs little,
+because embeddings are reused by content (decision 4), and two branches share most of
+their code. The existence check is a GitHub request made only when a branch is named.
+Without it, a typo would queue a job that fails, and the repository would show `failed`
+while its old index still answered.
 
 **Postgres over Valkey for the queue (1).** A job has a status the UI reads, a history the
 user may ask about, and a uniqueness rule. A Valkey list would hold the queue while
@@ -274,4 +299,6 @@ cost only what changed, but that is still a cost the user should choose.
   the payload shape in decision 4.
 - Automatic re-indexing is wanted by default, or for branches other than the one indexed
   (decision 6).
+- Someone wants answers from two branches of one repository at once, which needs an index
+  per branch rather than one switchable index (decision 7).
 - The one-minute sweep becomes a noticeable delay after the quiet window ends.

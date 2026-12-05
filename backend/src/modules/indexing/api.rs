@@ -95,10 +95,25 @@ pub struct IndexRepoCommand {
     pub repository_id: RepositoryId,
     pub installation_id: InstallationId,
     pub repo_full_name: RepoFullName,
-    /// A branch to index. `None` is the repository's default branch.
-    pub git_ref: Option<String>,
+    pub branch: BranchChoice,
     /// `None` when indexing was triggered by an install, not a person.
     pub requested_by: Option<UserId>,
+}
+
+/// Which branch a job indexes. A repository has one live index, so indexing
+/// another branch replaces it, and from then on the index follows that branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchChoice {
+    /// The branch the live index follows; the default branch when there is
+    /// no index yet. What a bare "re-index" means.
+    Current,
+    /// The default branch, whatever it is called when the job runs.
+    Default,
+    /// A branch by name. A name git would refuse is a `Validation` error, and
+    /// so is one the repository has no branch by: it is checked with GitHub
+    /// before queuing, so a typo is answered at once rather than as a failed
+    /// job.
+    Named(String),
 }
 
 #[derive(Debug)]
@@ -107,6 +122,10 @@ pub struct IndexRepoResponse {
     /// `queued` or `running`.
     pub status: &'static str,
     pub deduped: bool,
+    /// The branch the job indexes; `None` for the default branch. For a
+    /// deduped request it is the running job's branch, which may not be the
+    /// one asked for.
+    pub branch: Option<String>,
 }
 
 #[tracing::instrument(skip(ctx))]
@@ -114,7 +133,7 @@ pub async fn handle_index_repo(
     cmd: IndexRepoCommand,
     ctx: &AppContext,
 ) -> Result<IndexRepoResponse, AppError> {
-    index_repo::run(cmd, &ctx.db).await
+    index_repo::handle(cmd, ctx).await
 }
 
 // handle_set_auto_reindex───────────────────────────────────────────────────
@@ -264,6 +283,8 @@ pub struct IndexJobSummary {
     /// had instead of being embedded again. Set once the job succeeds.
     pub chunk_count: Option<u32>,
     pub reused_count: Option<u32>,
+    /// The branch the job indexes; `None` for the default branch.
+    pub branch: Option<String>,
 }
 
 /// `status` is one of `never_indexed`, `queued`, `indexing`, `indexed`,
@@ -280,6 +301,9 @@ pub struct IndexStatusResponse {
     pub last_indexed_at: Option<DateTime<Utc>>,
     /// Whether the live index re-indexes itself when its branch moves.
     pub auto_reindex: bool,
+    /// The branch the live index follows; `None` for the default branch, or
+    /// when there is no index.
+    pub branch: Option<String>,
     pub last_job: Option<IndexJobSummary>,
 }
 

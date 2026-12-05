@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT repository_id, commit_sha, head_sha, indexed_at, auto_reindex\n        FROM repository_index\n        WHERE repository_id = ANY($1)\n        ",
+  "query": "\n        SELECT ri.repository_id, ri.commit_sha, ri.head_sha, ri.indexed_at, ri.auto_reindex,\n            j.git_ref\n        FROM repository_index ri\n        JOIN index_jobs j ON j.id = ri.current_job_id\n        WHERE ri.repository_id = ANY($1)\n        ",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "auto_reindex"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "git_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "index_jobs",
+            "name": "git_ref"
+          }
+        }
       }
     ],
     "parameters": {
@@ -69,8 +80,9 @@
       false,
       true,
       false,
+      false,
       false
     ]
   },
-  "hash": "3b5f05d059bdfb947982c2112c1c2eca1877fff3a947b91d35c82f106aac9669"
+  "hash": "bfcabc1e3b90a22def9ac26614ecf5d0c78cbb49a10f92c556e642367c4bbc94"
 }

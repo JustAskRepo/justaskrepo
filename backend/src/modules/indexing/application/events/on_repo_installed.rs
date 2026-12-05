@@ -1,6 +1,8 @@
 use crate::{
-    infrastructure::AppContext, modules::indexing::api::IndexRepoCommand,
-    modules::installations::RepoInstalledEvent, shared_kernel::error::AppError,
+    infrastructure::AppContext,
+    modules::indexing::api::{BranchChoice, IndexRepoCommand},
+    modules::installations::RepoInstalledEvent,
+    shared_kernel::error::AppError,
 };
 
 use crate::modules::indexing::application::commands::index_repo;
@@ -17,7 +19,7 @@ pub(crate) async fn run(event: RepoInstalledEvent, ctx: AppContext) -> Result<()
             repository_id: event.repository_id,
             installation_id: event.installation_id,
             repo_full_name: event.repo_full_name,
-            git_ref: None,
+            branch: BranchChoice::Default,
             requested_by: None,
         },
         &ctx.db,

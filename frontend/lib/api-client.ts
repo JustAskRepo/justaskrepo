@@ -125,9 +125,16 @@ export function getRepoStatus(repoId: string): Promise<RepoStatus> {
   return request<RepoStatus>(`/repositories/${repoId}/status`);
 }
 
-/** POST /api/repositories/:id/index. */
-export function startIndexing(repoId: string): Promise<EnqueueIndexResponse> {
-  return request<EnqueueIndexResponse>(`/repositories/${repoId}/index`, { method: "POST" });
+/**
+ * POST /api/repositories/:id/index. With no `branch` it re-indexes the branch
+ * the index already follows; naming one switches the index to it, and an
+ * unknown branch is refused with a `422` saying so.
+ */
+export function startIndexing(repoId: string, branch?: string): Promise<EnqueueIndexResponse> {
+  return request<EnqueueIndexResponse>(`/repositories/${repoId}/index`, {
+    method: "POST",
+    ...(branch === undefined ? {} : { body: JSON.stringify({ branch }) }),
+  });
 }
 
 /** PUT /api/repositories/:id/auto-reindex — 409 when the repository has never been indexed. */

@@ -62,6 +62,8 @@ pub(in crate::modules::indexing) struct LiveIndex {
     pub(in crate::modules::indexing) head_sha: Option<String>,
     pub(in crate::modules::indexing) indexed_at: DateTime<Utc>,
     pub(in crate::modules::indexing) auto_reindex: bool,
+    /// The ref the live index was built from.
+    pub(in crate::modules::indexing) git_ref: String,
 }
 
 struct JobRow {
@@ -183,9 +185,11 @@ pub(in crate::modules::indexing) async fn live_indexes(
 ) -> Result<Vec<LiveIndex>, AppError> {
     let rows = sqlx::query!(
         r#"
-        SELECT repository_id, commit_sha, head_sha, indexed_at, auto_reindex
-        FROM repository_index
-        WHERE repository_id = ANY($1)
+        SELECT ri.repository_id, ri.commit_sha, ri.head_sha, ri.indexed_at, ri.auto_reindex,
+            j.git_ref
+        FROM repository_index ri
+        JOIN index_jobs j ON j.id = ri.current_job_id
+        WHERE ri.repository_id = ANY($1)
         "#,
         repository_ids
     )
@@ -201,6 +205,7 @@ pub(in crate::modules::indexing) async fn live_indexes(
             head_sha: r.head_sha,
             indexed_at: r.indexed_at,
             auto_reindex: r.auto_reindex,
+            git_ref: r.git_ref,
         })
         .collect())
 }
@@ -1183,6 +1188,33 @@ mod tests {
         for skipped in [not_opted_in, busy, unverified] {
             assert!(lag(skipped).is_none());
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn the_live_index_reports_the_branch_it_was_built_from() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let (repository_id, installation_id) = (RepositoryId(unique()), InstallationId(unique()));
+        assert_eq!(indexed_ref(repository_id, &db).await?, None);
+
+        live_index(&db, repository_id, installation_id, &sha('a'), &sha('a')).await?;
+        exec(
+            &db,
+            sqlx::query(
+                "UPDATE index_jobs SET git_ref = 'dev' WHERE id =
+                     (SELECT current_job_id FROM repository_index WHERE repository_id = $1)",
+            )
+            .bind(repository_id.0),
+        )
+        .await?;
+
+        assert_eq!(
+            indexed_ref(repository_id, &db).await?.as_deref(),
+            Some("dev")
+        );
+        let live = live_indexes(&[repository_id.0], &db).await?;
+        assert_eq!(live.first().map(|l| l.git_ref.as_str()), Some("dev"));
         Ok(())
     }
 }

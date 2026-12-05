@@ -36,7 +36,8 @@ export function withStatuses(repos: RepoSummary[], statuses: RepoStatus[]): Repo
         repo.last_indexed_commit_sha === s.last_indexed_commit_sha &&
         repo.head_commit_sha === s.head_commit_sha &&
         repo.last_indexed_at === s.last_indexed_at &&
-        repo.auto_reindex === s.auto_reindex)
+        repo.auto_reindex === s.auto_reindex &&
+        repo.indexed_branch === s.indexed_branch)
     ) {
       return repo;
     }
@@ -48,6 +49,7 @@ export function withStatuses(repos: RepoSummary[], statuses: RepoStatus[]): Repo
       head_commit_sha: s.head_commit_sha,
       last_indexed_at: s.last_indexed_at,
       auto_reindex: s.auto_reindex,
+      indexed_branch: s.indexed_branch,
     };
   });
   return changed ? next : repos;

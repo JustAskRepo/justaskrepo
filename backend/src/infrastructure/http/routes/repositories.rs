@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     infrastructure::{AppContext, http::middleware::CurrentUser},
     modules::indexing::{
-        CheckIndexHeadsCommand, GetIndexStatusQuery, IndexRepoCommand, IndexStatusResponse,
-        ListIndexStatusesQuery, SetAutoReindexCommand, handle_check_index_heads,
-        handle_get_index_status, handle_index_repo, handle_list_index_statuses,
-        handle_set_auto_reindex,
+        BranchChoice, CheckIndexHeadsCommand, GetIndexStatusQuery, IndexRepoCommand,
+        IndexStatusResponse, ListIndexStatusesQuery, SetAutoReindexCommand,
+        handle_check_index_heads, handle_get_index_status, handle_index_repo,
+        handle_list_index_statuses, handle_set_auto_reindex,
     },
     modules::installations::{
         ListUserRepositoriesQuery, RefreshUserInstallationsCommand, UserRepositoryResponse,
@@ -57,6 +57,8 @@ struct RepoSummary {
     head_commit_sha: Option<String>,
     last_indexed_at: Option<String>,
     auto_reindex: bool,
+    /// The branch the live index follows; `null` for the default branch.
+    indexed_branch: Option<String>,
 }
 
 /// Refreshes before it reads, then reads.
@@ -165,7 +167,8 @@ fn summarise(repo: UserRepositoryResponse, status: Option<IndexStatusResponse>) 
         last_indexed_commit_sha,
         head_commit_sha,
         last_indexed_at: last_indexed_at.map(|t| t.to_rfc3339()),
-        auto_reindex: status.is_some_and(|s| s.auto_reindex),
+        auto_reindex: status.as_ref().is_some_and(|s| s.auto_reindex),
+        indexed_branch: status.and_then(|s| s.branch),
     }
 }
 
@@ -218,21 +221,36 @@ struct EnqueueIndexResponse {
     status: &'static str,
     repository_id: String,
     deduped: bool,
+    /// The branch the job indexes; `null` for the default branch.
+    branch: Option<String>,
 }
 
-/// `202 Accepted`: the job is queued, not done.
+/// No body, or no `branch`, re-indexes the branch the index already follows.
+#[derive(Debug, Default, Deserialize)]
+struct IndexBody {
+    branch: Option<String>,
+}
+
+/// `202 Accepted`: the job is queued, not done. Naming the default branch is
+/// the default branch, so the index follows it through a rename.
 async fn index_repository(
     State(ctx): State<AppContext>,
     Path(id): Path<i64>,
     user: CurrentUser,
+    body: Option<Json<IndexBody>>,
 ) -> Result<(StatusCode, Json<EnqueueIndexResponse>), AppError> {
     let repo = visible_repository(&ctx, user.user_id, id).await?;
+    let branch = match body.map(|Json(b)| b).unwrap_or_default().branch {
+        None => BranchChoice::Current,
+        Some(name) if name == repo.default_branch => BranchChoice::Default,
+        Some(name) => BranchChoice::Named(name),
+    };
     let queued = handle_index_repo(
         IndexRepoCommand {
             repository_id: repo.repository_id,
             installation_id: repo.installation_id,
             repo_full_name: repo.full_name,
-            git_ref: None,
+            branch,
             requested_by: Some(user.user_id),
         },
         &ctx,
@@ -246,6 +264,7 @@ async fn index_repository(
             status: queued.status,
             repository_id: repo.repository_id.0.to_string(),
             deduped: queued.deduped,
+            branch: queued.branch,
         }),
     ))
 }
@@ -258,6 +277,7 @@ struct RepoStatus {
     head_commit_sha: Option<String>,
     last_indexed_at: Option<DateTime<Utc>>,
     auto_reindex: bool,
+    indexed_branch: Option<String>,
     last_index_job: Option<IndexJob>,
 }
 
@@ -270,6 +290,7 @@ struct IndexJob {
     pct: Option<u8>,
     chunk_count: Option<u32>,
     reused_count: Option<u32>,
+    branch: Option<String>,
 }
 
 async fn repository_status(
@@ -293,6 +314,7 @@ async fn repository_status(
         head_commit_sha: status.head_commit_sha,
         last_indexed_at: status.last_indexed_at,
         auto_reindex: status.auto_reindex,
+        indexed_branch: status.branch,
         last_index_job: status.last_job.map(|job| IndexJob {
             id: job.id.to_string(),
             status: job.status,
@@ -300,6 +322,7 @@ async fn repository_status(
             pct: job.pct,
             chunk_count: job.chunk_count,
             reused_count: job.reused_count,
+            branch: job.branch,
         }),
     }))
 }

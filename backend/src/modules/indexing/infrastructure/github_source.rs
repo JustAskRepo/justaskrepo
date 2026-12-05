@@ -30,7 +30,8 @@ pub(in crate::modules::indexing) struct SourceFile {
 }
 
 /// The commit a branch (or `HEAD`, the default branch) points at right now.
-/// Resolved before downloading so the job indexes one exact commit.
+/// Resolved before downloading so the job indexes one exact commit. A branch
+/// GitHub doesn't have is `NotFound { resource: "branch" }`.
 pub(in crate::modules::indexing) async fn resolve_commit(
     repo: &RepoFullName,
     git_ref: &str,
@@ -46,6 +47,14 @@ pub(in crate::modules::indexing) async fn resolve_commit(
         .await
         .map_err(AppError::internal)?;
 
+    // An unknown ref is a 404 or a 422, depending on how it is unknown; the
+    // repository itself was readable, or the token would have been refused.
+    if matches!(
+        res.status(),
+        StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY
+    ) {
+        return Err(AppError::NotFound { resource: "branch" });
+    }
     let sha = checked(res)
         .await?
         .text()

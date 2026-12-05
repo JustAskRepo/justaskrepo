@@ -15,11 +15,12 @@ const repo = (id: string): RepoSummary => ({
   head_commit_sha: null,
   last_indexed_at: null,
   auto_reindex: false,
+    indexed_branch: null,
 });
 
-const queued = (deduped = false): PromiseSettledResult<EnqueueIndexResponse> => ({
+const queued = (deduped = false, branch: string | null = null): PromiseSettledResult<EnqueueIndexResponse> => ({
   status: "fulfilled",
-  value: { job_id: "j", status: "queued", repository_id: "r", deduped },
+  value: { job_id: "j", status: "queued", repository_id: "r", deduped, branch },
 });
 const refused = (reason: unknown): PromiseSettledResult<EnqueueIndexResponse> => ({ status: "rejected", reason });
 
@@ -44,6 +45,15 @@ describe("indexReport", () => {
       { type: "text", text: "Queued acme/a." },
       { type: "text", text: "acme/b was already queued." },
       { type: "progress", repoIds: ["a", "b"] },
+    ]);
+  });
+
+  it("says which branch a job indexes when it isn't the default", () => {
+    expect(indexReport([repo("a"), repo("b"), repo("c")], [queued(false, "dev"), queued(), queued(true, "main")])).toEqual([
+      { type: "text", text: "Queued acme/b." },
+      { type: "text", text: "Queued the dev branch of acme/a." },
+      { type: "text", text: "acme/c was already queued on the main branch." },
+      { type: "progress", repoIds: ["a", "b", "c"] },
     ]);
   });
 

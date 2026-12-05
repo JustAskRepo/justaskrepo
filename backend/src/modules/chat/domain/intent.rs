@@ -53,6 +53,9 @@ pub(crate) enum PromptIntent {
     },
     Index {
         repository_ids: Vec<RepositoryId>,
+        /// A branch the user named; `default` is the default branch. `None`
+        /// re-indexes the branch each index already follows.
+        branch: Option<String>,
     },
     SetAutoReindex {
         repository_ids: Vec<RepositoryId>,
@@ -139,7 +142,12 @@ pub(crate) fn resolve(tool: &str, args: &Value, prompt: &str, at: Situation<'_>)
                     .collect(),
                 _ => or_focused(named()),
             };
-            PromptIntent::Index { repository_ids }
+            PromptIntent::Index {
+                repository_ids,
+                branch: text_arg("branch")
+                    .filter(|b| !b.is_empty())
+                    .map(str::to_owned),
+            }
         }
         "set_auto_reindex" => match args.get("enabled").and_then(Value::as_bool) {
             Some(enabled) => PromptIntent::SetAutoReindex {
@@ -282,7 +290,8 @@ ask_about_code. Follow-ups in a conversation are questions too.
 - Indexing, re-indexing, or bringing an index up to date: index_repositories. Give it a \
 selection only when the user names a group: \"re-index everything\" is all, \"index the stale \
 ones\" is stale. \"Re-index\" or \"re-index it\" alone means the focused repository: no \
-selection and no names.
+selection and no names. Give it a branch only when the user names one: \"index the dev branch \
+of @x\" is dev, \"index @x on main\" is main, \"the default branch\" is default.
 - Having indexes re-index themselves from now on whenever their branch moves, or stopping \
 that: set_auto_reindex, with enabled true or false. \"Keep @x up to date\" turns it on; \
 \"re-index @x\" is index_repositories, a one-off.
@@ -362,7 +371,8 @@ mod tests {
         assert_eq!(
             intent,
             PromptIntent::Index {
-                repository_ids: vec![RepositoryId(1), RepositoryId(3)]
+                repository_ids: vec![RepositoryId(1), RepositoryId(3)],
+                branch: None
             }
         );
     }
@@ -415,7 +425,34 @@ mod tests {
                 at(&repos(), Some(RepositoryId(2)))
             ),
             PromptIntent::Index {
-                repository_ids: vec![RepositoryId(2)]
+                repository_ids: vec![RepositoryId(2)],
+                branch: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_named_branch_is_kept_and_a_blank_one_is_not() {
+        let index = |branch: &str| {
+            resolve(
+                "index_repositories",
+                &json!({ "branch": branch }),
+                "",
+                at(&repos(), Some(RepositoryId(2))),
+            )
+        };
+        assert_eq!(
+            index(" dev "),
+            PromptIntent::Index {
+                repository_ids: vec![RepositoryId(2)],
+                branch: Some("dev".to_owned())
+            }
+        );
+        assert_eq!(
+            index(""),
+            PromptIntent::Index {
+                repository_ids: vec![RepositoryId(2)],
+                branch: None
             }
         );
     }
@@ -453,13 +490,15 @@ mod tests {
         assert_eq!(
             pick("attention"),
             PromptIntent::Index {
-                repository_ids: vec![RepositoryId(1), RepositoryId(3)]
+                repository_ids: vec![RepositoryId(1), RepositoryId(3)],
+                branch: None
             }
         );
         assert_eq!(
             pick("stale"),
             PromptIntent::Index {
-                repository_ids: vec![RepositoryId(1)]
+                repository_ids: vec![RepositoryId(1)],
+                branch: None
             }
         );
     }

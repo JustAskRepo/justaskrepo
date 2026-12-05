@@ -14,7 +14,7 @@ import {
   startIndexing,
 } from "@/lib/api-client";
 import { followReply, isFinal, type FollowedReply } from "@/features/chat/stream";
-import { fromWire, matchesFilter, parseIntent } from "@/features/agent/intents";
+import { branchFor, fromWire, matchesFilter, parseIntent } from "@/features/agent/intents";
 import { SIGNED_OUT, autoReindexReport, failure, indexReport, plural, text } from "@/features/agent/replies";
 import { nextId, reducer, toTurns } from "@/features/agent/thread";
 import type { Block, Intent } from "@/features/agent/types";
@@ -249,19 +249,26 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
             return [text("Which repository should I index? Mention it with @.")];
           }
           const rebuilds = targets.some((r) => r.current_index_status === "indexed");
-          if (!intent.confirmed && (targets.length > 1 || rebuilds)) {
+          // Switching branches replaces an index, so it is confirmed like a rebuild.
+          const switches = intent.branch !== null && targets.some((r) => r.last_indexed_commit_sha !== null);
+          if (!intent.confirmed && (targets.length > 1 || rebuilds || switches)) {
             const what = targets.length > 1 ? plural(targets.length, "repository") : targets[0].full_name;
+            const of = intent.branch === null ? what : `the ${intent.branch} branch of ${what}`;
             return [{
               type: "confirm",
-              prompt: rebuilds
-                ? `Re-index ${what}? Unchanged code keeps its embeddings; only what changed uses API quota.`
-                : `Index ${what}? This embeds the code and uses API quota.`,
-              action: rebuilds ? "Re-index" : "Index",
+              prompt: switches
+                ? `Index ${of}? It replaces the current index; code the branches share keeps its embeddings.`
+                : rebuilds
+                  ? `Re-index ${of}? Unchanged code keeps its embeddings; only what changed uses API quota.`
+                  : `Index ${of}? This embeds the code and uses API quota.`,
+              action: rebuilds && !switches ? "Re-index" : "Index",
               then: { ...intent, confirmed: true },
               state: "pending",
             }];
           }
-          const results = await Promise.allSettled(targets.map((r) => startIndexing(r.repository_id)));
+          const results = await Promise.allSettled(
+            targets.map((r) => startIndexing(r.repository_id, branchFor(r, intent.branch))),
+          );
           // The new jobs are Axum's own news: no need to ask GitHub.
           void reload();
           return indexReport(targets, results);

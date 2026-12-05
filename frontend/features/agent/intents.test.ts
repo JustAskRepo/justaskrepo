@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fromWire, mentionedRepos, parseIntent } from "@/features/agent/intents";
+import { branchFor, branchIn, fromWire, mentionedRepos, parseIntent } from "@/features/agent/intents";
 import type { Intent } from "@/features/agent/types";
 import type { IndexStatus, RepoSummary, WireIntent } from "@/types/api";
 
@@ -17,6 +17,7 @@ function repo(id: string, fullName: string, status: IndexStatus = "indexed"): Re
     head_commit_sha: null,
     last_indexed_at: null,
     auto_reindex: false,
+    indexed_branch: null,
   };
 }
 
@@ -26,7 +27,11 @@ describe("fromWire", () => {
   it.each<[WireIntent, Intent]>([
     [{ kind: "list", filter: "stale" }, { kind: "list", filter: "stale" }],
     [{ kind: "status", repository_ids: ["1"] }, { kind: "status", repoIds: ["1"] }],
-    [{ kind: "index", repository_ids: ["1"] }, { kind: "index", repoIds: ["1"], confirmed: false }],
+    [{ kind: "index", repository_ids: ["1"] }, { kind: "index", repoIds: ["1"], branch: null, confirmed: false }],
+    [
+      { kind: "index", repository_ids: ["1"], branch: "dev" },
+      { kind: "index", repoIds: ["1"], branch: "dev", confirmed: false },
+    ],
     [
       { kind: "set_auto_reindex", repository_ids: ["1"], enabled: true },
       { kind: "autoReindex", repoIds: ["1"], enabled: true },
@@ -65,9 +70,11 @@ describe("parseIntent", () => {
     ["delete this conversation", { kind: "deleteChat", conversationId: "open-1", confirmed: false }],
     ["history", { kind: "history" }],
     ["show my past conversations", { kind: "history" }],
-    ["index @acme/api", { kind: "index", repoIds: ["1"], confirmed: false }],
-    ["re-index stale", { kind: "index", repoIds: ["2"], confirmed: false }],
-    ["reindex everything", { kind: "index", repoIds: ["1", "2", "3"], confirmed: false }],
+    ["index @acme/api", { kind: "index", repoIds: ["1"], branch: null, confirmed: false }],
+    ["re-index stale", { kind: "index", repoIds: ["2"], branch: null, confirmed: false }],
+    ["reindex everything", { kind: "index", repoIds: ["1", "2", "3"], branch: null, confirmed: false }],
+    ["index the dev branch of @api", { kind: "index", repoIds: ["1"], branch: "dev", confirmed: false }],
+    ["index the default branch", { kind: "index", repoIds: ["2"], branch: "default", confirmed: false }],
     ["keep @api up to date", { kind: "autoReindex", repoIds: ["1"], enabled: true }],
     ["turn on auto re-index", { kind: "autoReindex", repoIds: ["2"], enabled: true }],
     ["stop auto-reindexing @api", { kind: "autoReindex", repoIds: ["1"], enabled: false }],
@@ -102,5 +109,29 @@ describe("mentionedRepos", () => {
 
   it("does not match a name inside a longer hyphenated one", () => {
     expect(mentionedRepos("the api-gateway service", repos)).toEqual([]);
+  });
+});
+
+describe("branchIn", () => {
+  it.each<[string, string | null]>([
+    ["index the dev branch of @acme/api", "dev"],
+    ["index @acme/api's Release/2.0 branch", "Release/2.0"],
+    ["re-index branch feature/login.", "feature/login"],
+    ["index the branch named hotfix-1", "hotfix-1"],
+    ["index the Default branch", "default"],
+    ["index the branch of @acme/api", null],
+    ["re-index @acme/branch", null],
+    ["re-index @api", null],
+  ])("%s", (prompt, branch) => {
+    expect(branchIn(prompt)).toBe(branch);
+  });
+});
+
+describe("branchFor", () => {
+  const api = repo("1", "acme/api");
+  it("keeps the indexed branch, names the default, and passes a name through", () => {
+    expect(branchFor(api, null)).toBeUndefined();
+    expect(branchFor(api, "default")).toBe("main");
+    expect(branchFor(api, "dev")).toBe("dev");
   });
 });

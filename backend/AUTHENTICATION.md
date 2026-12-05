@@ -121,7 +121,7 @@ outside `/api` is unreachable in development.
 | `GET  /api/me` | Authenticated profile, or `401` |
 | `GET  /api/repositories` | Repos visible to this user |
 | `GET  /api/repositories/{id}/status` | Index status |
-| `POST /api/repositories/{id}/index` | Enqueue indexing |
+| `POST /api/repositories/{id}/index` | Enqueue indexing; optional `{ "branch" }` switches the indexed branch |
 | `PUT  /api/repositories/{id}/auto-reindex` | Turn automatic re-indexing on or off (`{ "enabled": bool }`) |
 | `POST /api/chat/intents` | What a prompt is asking for (ADR-012). Shares the chat rate limit, under its own key |
 | `POST /api/chat/messages` | Ask a question; returns the reply's stream URL. Rate limited per user (`CHAT_RATE_LIMIT_*`) |

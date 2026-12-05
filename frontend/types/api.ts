@@ -40,6 +40,8 @@ export interface RepoSummary {
   last_indexed_at: string | null;
   /** Re-indexes itself when its branch moves; only ever true with an index. */
   auto_reindex: boolean;
+  /** The branch the index follows; `null` for the default branch, or no index. */
+  indexed_branch: string | null;
 }
 
 /** Summary of an index job, embedded in repo status responses. */
@@ -52,6 +54,8 @@ export interface IndexJob {
   /** Chunks stored, and how many kept their vector from the index replaced; set once it succeeds. */
   chunk_count: number | null;
   reused_count: number | null;
+  /** The branch the job indexes; `null` for the default branch. */
+  branch: string | null;
 }
 
 /** GET /repositories/:id/status. */
@@ -64,6 +68,8 @@ export interface RepoStatus {
   last_indexed_at: string | null;
   /** Re-indexes itself when its branch moves. */
   auto_reindex: boolean;
+  /** The branch the index follows; `null` for the default branch, or no index. */
+  indexed_branch: string | null;
   last_index_job: IndexJob | null;
 }
 
@@ -73,6 +79,8 @@ export interface EnqueueIndexResponse {
   status: JobStatus;
   repository_id: string;
   deduped: boolean;
+  /** The branch the job indexes, `null` for the default; a deduped job's may differ from the one asked for. */
+  branch: string | null;
 }
 
 /** A source an answer may cite as `[number]`, pinned to the commit it was read at. */
@@ -119,7 +127,8 @@ export interface ChatMessage {
 export type WireIntent =
   | { kind: "list"; filter: "all" | "indexed" | "never_indexed" | "stale" | "failed" | "indexing" | "attention" }
   | { kind: "status"; repository_ids: string[] }
-  | { kind: "index"; repository_ids: string[] }
+  /** `branch`: one the user named, `"default"` for the default branch, or absent to keep each index's own. */
+  | { kind: "index"; repository_ids: string[]; branch?: string | null }
   | { kind: "set_auto_reindex"; repository_ids: string[]; enabled: boolean }
   | { kind: "install" }
   | { kind: "refresh" }

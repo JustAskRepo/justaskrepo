@@ -77,6 +77,7 @@ enum IntentFrame {
     },
     Index {
         repository_ids: Vec<String>,
+        branch: Option<String>,
     },
     SetAutoReindex {
         repository_ids: Vec<String>,
@@ -109,8 +110,12 @@ impl From<PromptIntentResponse> for IntentFrame {
             PromptIntentResponse::Status { repository_ids } => Self::Status {
                 repository_ids: ids(repository_ids),
             },
-            PromptIntentResponse::Index { repository_ids } => Self::Index {
+            PromptIntentResponse::Index {
+                repository_ids,
+                branch,
+            } => Self::Index {
                 repository_ids: ids(repository_ids),
+                branch,
             },
             PromptIntentResponse::SetAutoReindex {
                 repository_ids,

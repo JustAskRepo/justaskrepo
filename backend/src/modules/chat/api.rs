@@ -345,8 +345,11 @@ pub enum PromptIntentResponse {
     Status {
         repository_ids: Vec<RepositoryId>,
     },
+    /// `branch` is a branch the user named, `default` for the default
+    /// branch; `None` re-indexes the branch each index already follows.
     Index {
         repository_ids: Vec<RepositoryId>,
+        branch: Option<String>,
     },
     /// Turn automatic re-indexing on or off for these repositories.
     SetAutoReindex {

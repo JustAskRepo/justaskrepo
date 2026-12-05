@@ -14,9 +14,9 @@ use crate::{
     shared_kernel::{error::AppError, types::InstallationId},
 };
 
-use crate::modules::indexing::api::IndexRepoCommand;
+use crate::modules::indexing::api::{BranchChoice, IndexRepoCommand};
 use crate::modules::indexing::application::commands::index_repo;
-use crate::modules::indexing::domain::job::ReindexPolicy;
+use crate::modules::indexing::domain::{branch, job::ReindexPolicy};
 use crate::modules::indexing::infrastructure::github_source;
 use crate::modules::indexing::infrastructure::job_repository::{self, HeadCheck};
 
@@ -100,7 +100,8 @@ async fn reindex_behind(policy: ReindexPolicy, ctx: &AppContext) {
                 repository_id: candidate.repository_id,
                 installation_id: candidate.installation_id,
                 repo_full_name: candidate.full_name,
-                git_ref: Some(candidate.git_ref),
+                branch: branch::named(&candidate.git_ref)
+                    .map_or(BranchChoice::Default, BranchChoice::Named),
                 requested_by: None,
             },
             &ctx.db,

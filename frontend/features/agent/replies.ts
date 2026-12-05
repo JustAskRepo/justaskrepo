@@ -49,21 +49,33 @@ function outcomes<T>(targets: RepoSummary[], results: PromiseSettledResult<T>[])
   return { done, failed, signedOut };
 }
 
+/** Repositories grouped by the branch their job indexes, `null` (default) first. */
+function byBranch(items: { repo: RepoSummary; value: EnqueueIndexResponse }[]): Map<string | null, RepoSummary[]> {
+  const groups = new Map<string | null, RepoSummary[]>();
+  for (const { repo, value } of [...items].sort((a, b) => (a.value.branch ?? "").localeCompare(b.value.branch ?? ""))) {
+    groups.set(value.branch, [...(groups.get(value.branch) ?? []), repo]);
+  }
+  return groups;
+}
+
 /** What became of each repository asked to be indexed, failures grouped by reason. */
 export function indexReport(
   targets: RepoSummary[],
   results: PromiseSettledResult<EnqueueIndexResponse>[],
 ): Block[] {
   const { done, failed, signedOut } = outcomes(targets, results);
-  const started = done.filter((d) => !d.value.deduped).map((d) => d.repo);
-  const already = done.filter((d) => d.value.deduped).map((d) => d.repo);
+  const started = done.filter((d) => !d.value.deduped);
+  const already = done.filter((d) => d.value.deduped);
 
   const blocks: Block[] = [];
-  if (started.length > 0) blocks.push(text(`Queued ${names(started)}.`));
-  if (already.length > 0) {
-    blocks.push(text(`${names(already)} ${already.length === 1 ? "was" : "were"} already queued.`));
+  for (const [branch, repos] of byBranch(started)) {
+    blocks.push(text(`Queued ${branch === null ? "" : `the ${branch} branch of `}${names(repos)}.`));
   }
-  const indexing = [...started, ...already].map((r) => r.repository_id);
+  for (const [branch, repos] of byBranch(already)) {
+    const was = repos.length === 1 ? "was" : "were";
+    blocks.push(text(`${names(repos)} ${was} already queued${branch === null ? "" : ` on the ${branch} branch`}.`));
+  }
+  const indexing = [...started, ...already].map((d) => d.repo.repository_id);
   if (indexing.length > 0) blocks.push({ type: "progress", repoIds: indexing });
   for (const [reason, repos] of failed) blocks.push(text(`Couldn't queue ${names(repos)}: ${reason}.`));
   return signedOut ? [...blocks, ...SIGNED_OUT] : blocks;

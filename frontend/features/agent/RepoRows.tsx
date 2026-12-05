@@ -81,13 +81,13 @@ export default function RepoRows({
                 <JobBar name={repo.full_name} progress={job} />
               ) : repo.current_index_status === "stale" ? (
                 <span className="text-xs text-muted">
-                  {repo.default_branch} moved to <span className="font-mono">{shortSha(repo.head_commit_sha)}</span> · index
+                  {repo.indexed_branch ?? repo.default_branch} moved to <span className="font-mono">{shortSha(repo.head_commit_sha)}</span> · index
                   is at <span className="font-mono">{shortSha(repo.last_indexed_commit_sha)}</span>
                   {repo.auto_reindex && " · catching up on its own"}
                 </span>
               ) : (
                 <span className="text-xs text-muted">
-                  {repo.default_branch} · indexed {timeAgo(repo.last_indexed_at)}
+                  {repo.indexed_branch ?? repo.default_branch} · indexed {timeAgo(repo.last_indexed_at)}
                   {counts && ` · ${counts}`}
                   {repo.auto_reindex && " · keeps itself current"}
                 </span>

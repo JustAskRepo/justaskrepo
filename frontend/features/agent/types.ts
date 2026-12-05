@@ -11,7 +11,8 @@ export type RepoFilter = IndexStatus | "attention" | "all";
 export type Intent =
   | { kind: "list"; filter: RepoFilter }
   | { kind: "status"; repoIds: string[] }
-  | { kind: "index"; repoIds: string[]; confirmed: boolean }
+  /** `branch`: a name, `"default"`, or `null` to re-index the branch each index already follows. */
+  | { kind: "index"; repoIds: string[]; branch: string | null; confirmed: boolean }
   /** Whether these indexes re-index themselves when their branch moves. */
   | { kind: "autoReindex"; repoIds: string[]; enabled: boolean }
   | { kind: "install" }

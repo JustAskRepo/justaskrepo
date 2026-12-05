@@ -14,6 +14,7 @@ const repo = (id: string, over: Partial<RepoSummary> = {}): RepoSummary => ({
   head_commit_sha: "old",
   last_indexed_at: "2026-12-04T00:00:00Z",
   auto_reindex: false,
+    indexed_branch: null,
   ...over,
 });
 
@@ -24,6 +25,7 @@ const job = (over: Partial<IndexJob> = {}): IndexJob => ({
   pct: 42,
   chunk_count: null,
   reused_count: null,
+  branch: null,
   ...over,
 });
 
@@ -34,6 +36,7 @@ const status = (id: string, over: Partial<RepoStatus> = {}): RepoStatus => ({
   head_commit_sha: "old",
   last_indexed_at: "2026-12-04T00:00:00Z",
   auto_reindex: false,
+    indexed_branch: null,
   last_index_job: job(),
   ...over,
 });

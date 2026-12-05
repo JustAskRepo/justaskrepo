@@ -7,6 +7,7 @@ use crate::{
     shared_kernel::{error::AppError, types::RepositoryId},
 };
 
+use crate::modules::indexing::domain::branch;
 use crate::modules::indexing::domain::job::{Freshness, IndexStatus};
 use crate::modules::indexing::infrastructure::job_repository::{self, JobRecord, LiveIndex};
 
@@ -48,6 +49,7 @@ pub(crate) fn summarise(
         last_indexed_commit_sha: live.as_ref().map(|l| l.commit_sha.clone()),
         head_commit_sha: live.as_ref().and_then(|l| l.head_sha.clone()),
         auto_reindex: live.as_ref().is_some_and(|l| l.auto_reindex),
+        branch: live.as_ref().and_then(|l| branch::named(&l.git_ref)),
         last_indexed_at: live.map(|l| l.indexed_at),
         last_job: job.map(|j| IndexJobSummary {
             id: j.id,
@@ -56,6 +58,7 @@ pub(crate) fn summarise(
             pct: None,
             chunk_count: j.chunk_count.and_then(|n| u32::try_from(n).ok()),
             reused_count: j.reused_count.and_then(|n| u32::try_from(n).ok()),
+            branch: branch::named(&j.git_ref),
         }),
     }
 }
