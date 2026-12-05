@@ -178,6 +178,7 @@ pub(crate) enum FailureReason {
     TooLarge,
     NothingToIndex,
     EmbeddingUnavailable,
+    EmbeddingQuota,
     StorageUnavailable,
     Internal,
 }
@@ -192,6 +193,9 @@ impl fmt::Display for FailureReason {
             Self::TooLarge => "The repository is larger than the indexing limit.",
             Self::NothingToIndex => "No indexable source files were found.",
             Self::EmbeddingUnavailable => "The embedding service didn't respond. Try again later.",
+            Self::EmbeddingQuota => {
+                "Gemini's embedding quota is used up for now. Try again later; a daily quota resets at midnight Pacific time."
+            }
             Self::StorageUnavailable => "The vector store didn't respond. Try again later.",
             Self::Internal => "Something went wrong while indexing.",
         })

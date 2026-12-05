@@ -60,8 +60,12 @@ A re-index writes every chunk but embeds only the ones that changed:
   the chunk, without line numbers; the lines stay in the payload for citations.
 - **The lookup:** before embedding, the job reads the live generation's vectors by hash,
   once, in pages of 512.
-- **The copy:** a chunk whose hash is there gets that vector. The rest are embedded in full
-  batches.
+- **The copy:** a chunk whose hash is there gets that vector. The rest are embedded in
+  batches of at most 100 inputs and `GEMINI_EMBEDDING_BATCH_TOKENS` estimated tokens
+  (default 20,000).
+- **Throttling:** a 429 waits as long as Gemini's `RetryInfo` asks, up to 90 s and five
+  times. A used-up daily quota fails the job at once with its own reason, rather than
+  "didn't respond".
 - **The fallback:** with no live generation, or one that cannot be read, every chunk is
   embedded.
 
@@ -212,7 +216,11 @@ re-index is still invisible until it completes, and a failed one changes nothing
 - **Line numbers stay out of the hash** so an edit near the top of a file leaves the
   chunks below it reusable.
 - **The lookup happens once per job, not per batch.** Per-batch lookups would split the
-  misses across more Gemini requests, and requests are what the API limits.
+  misses across more Gemini requests.
+- **Batches are bounded by tokens as well as count.** Gemini limits tokens a minute by
+  tier, 30k on the free tier. One hundred 4,000-character chunks are about 100k tokens, and
+  a request over the limit is refused on every retry, so count alone can fail a job that
+  any amount of waiting would not fix.
 
 **In-process workers (5)** because there is one binary (ARCHITECTURE.md §1.1) and the
 extraction path in §10 already names `indexing` as the first module to move out. When it

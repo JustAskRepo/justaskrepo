@@ -140,6 +140,9 @@ pub struct IndexingConfig {
     /// Must match the Qdrant collection's vector size; changing it means a new
     /// collection, so it is fixed at startup rather than read per call.
     pub embedding_dimensions: u64,
+    /// Estimated tokens per embedding request. Gemini limits tokens a minute
+    /// by tier (30k on the free tier); a batch over that is refused every time.
+    pub embedding_batch_tokens: usize,
     pub max_file_bytes: u64,
     /// Upper bound on chunks per repository — the embedding bill for one job.
     pub max_chunks: usize,
@@ -246,6 +249,7 @@ impl AppConfig {
                 poll_interval: seconds_or("INDEXING_POLL_INTERVAL_SECS", "3")?,
                 stale_after: seconds_or("INDEXING_STALE_AFTER_SECS", "600")?,
                 embedding_dimensions: parsed_or("GEMINI_EMBEDDING_DIMENSIONS", "768")?,
+                embedding_batch_tokens: parsed_or("GEMINI_EMBEDDING_BATCH_TOKENS", "20000")?,
                 max_file_bytes: parsed_or("INDEXING_MAX_FILE_BYTES", "524288")?,
                 max_chunks: parsed_or("INDEXING_MAX_CHUNKS", "15000")?,
                 head_check_interval: seconds_or("INDEXING_HEAD_CHECK_INTERVAL_SECS", "1800")?,
@@ -344,10 +348,14 @@ impl AppConfig {
             )));
         }
 
-        if self.indexing.max_file_bytes == 0 || self.indexing.max_chunks == 0 {
+        if self.indexing.max_file_bytes == 0
+            || self.indexing.max_chunks == 0
+            || self.indexing.embedding_batch_tokens == 0
+        {
             return Err(ConfigError::Inconsistent(
-                "INDEXING_MAX_FILE_BYTES and INDEXING_MAX_CHUNKS must be above 0; at 0 every \
-                 repository indexes to nothing or fails. 0 is a typo, not a switch."
+                "INDEXING_MAX_FILE_BYTES, INDEXING_MAX_CHUNKS and GEMINI_EMBEDDING_BATCH_TOKENS \
+                 must be above 0; at 0 every repository indexes to nothing or fails. 0 is a \
+                 typo, not a switch."
                     .to_owned(),
             ));
         }

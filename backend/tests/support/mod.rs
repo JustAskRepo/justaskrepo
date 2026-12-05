@@ -336,6 +336,7 @@ fn config(database_url: String, valkey_url: String) -> AppConfig {
             poll_interval: Duration::from_secs(3),
             stale_after: Duration::from_secs(600),
             embedding_dimensions: 768,
+            embedding_batch_tokens: 20_000,
             max_file_bytes: 524_288,
             max_chunks: 15_000,
             head_check_interval: Duration::from_secs(1800),

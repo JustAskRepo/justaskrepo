@@ -14,7 +14,9 @@ use crate::{
 
 use crate::modules::indexing::domain::chunk::Chunk;
 use crate::modules::indexing::domain::job::{FailureReason, JobStage};
-use crate::modules::indexing::infrastructure::gemini_embedder::{Embedder, MAX_BATCH, TaskType};
+use crate::modules::indexing::infrastructure::gemini_embedder::{
+    Embedder, MAX_BATCH, TaskType, batches,
+};
 use crate::modules::indexing::infrastructure::job_repository::{self, JobRecord};
 use crate::modules::indexing::infrastructure::vector_store::{self, Embedded, Generation};
 use crate::modules::indexing::infrastructure::{code_chunker, github_source, progress_store};
@@ -157,8 +159,8 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
     // Every chunk still goes into the new generation, but one whose content
     // the live index already embedded gets a copy of that vector instead of a
     // Gemini call (ADR-010 decision 3). Copies are written first and need no
-    // quota; the rest are embedded in full batches, since requests are what
-    // the API limits.
+    // quota; the rest are embedded in batches as large as the token budget
+    // allows, since both requests and tokens are limited.
     let known = known_vectors(job, ctx).await;
     let (copied, fresh): (Vec<_>, Vec<_>) = chunks
         .iter()
@@ -169,7 +171,10 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
         .partition(|(_, hash)| known.contains_key(hash));
 
     let mut stored = 0;
-    for batch in copied.chunks(MAX_BATCH).chain(fresh.chunks(MAX_BATCH)) {
+    let fresh_batches = batches(&fresh, indexing.embedding_batch_tokens, |(c, _)| {
+        c.embedding_input().len()
+    });
+    for batch in copied.chunks(MAX_BATCH).chain(fresh_batches) {
         if !job_repository::heartbeat(lease, db)
             .await
             .map_err(because(FailureReason::Internal))?
@@ -188,7 +193,10 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
                 embedder
                     .embed(&inputs, TaskType::Document)
                     .await
-                    .map_err(because(FailureReason::EmbeddingUnavailable))?
+                    .map_err(|e| match e {
+                        AppError::RateLimited { .. } => because(FailureReason::EmbeddingQuota)(e),
+                        _ => because(FailureReason::EmbeddingUnavailable)(e),
+                    })?
             }
         };
         let embedded = batch
