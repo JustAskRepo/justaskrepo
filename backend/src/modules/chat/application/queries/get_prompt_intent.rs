@@ -102,5 +102,6 @@ pub(crate) async fn run(
         PromptIntent::RetryAnswer { id } => PromptIntentResponse::RetryAnswer {
             conversation_id: id,
         },
+        PromptIntent::SignOut { everywhere } => PromptIntentResponse::SignOut { everywhere },
     })
 }

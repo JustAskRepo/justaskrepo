@@ -25,6 +25,8 @@ export type Intent =
   | { kind: "deleteChat"; conversationId: string | null; confirmed: boolean }
   /** Write the conversation's failed last answer again; `null` when none is open. */
   | { kind: "retry"; conversationId: string | null }
+  /** `everywhere` ends every session, this one included, and is confirmed first. */
+  | { kind: "signOut"; everywhere: boolean; confirmed: boolean }
   | { kind: "say"; text: string }
   | { kind: "help" };
 

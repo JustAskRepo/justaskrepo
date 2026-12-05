@@ -108,6 +108,16 @@ pub(in crate::modules::chat) fn declarations() -> Value {
             }
         },
         {
+            "name": "sign_out",
+            "description": "Sign out. The user confirms before signing out everywhere.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "everywhere": { "type": "boolean", "description": "true to end every session on every device, this one included." }
+                }
+            }
+        },
+        {
             "name": "retry_answer",
             "description": "Write the open conversation's last answer again, after it failed or was cut off.",
             "parameters": { "type": "object", "properties": {} }

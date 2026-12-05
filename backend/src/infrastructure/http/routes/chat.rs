@@ -104,6 +104,9 @@ enum IntentFrame {
     RetryAnswer {
         conversation_id: String,
     },
+    SignOut {
+        everywhere: bool,
+    },
 }
 
 impl From<PromptIntentResponse> for IntentFrame {
@@ -151,6 +154,7 @@ impl From<PromptIntentResponse> for IntentFrame {
             PromptIntentResponse::RetryAnswer { conversation_id } => Self::RetryAnswer {
                 conversation_id: conversation_id.to_string(),
             },
+            PromptIntentResponse::SignOut { everywhere } => Self::SignOut { everywhere },
         }
     }
 }

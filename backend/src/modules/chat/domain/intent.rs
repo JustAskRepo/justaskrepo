@@ -80,6 +80,10 @@ pub(crate) enum PromptIntent {
     RetryAnswer {
         id: ConversationId,
     },
+    /// End this session, or every session of this user's.
+    SignOut {
+        everywhere: bool,
+    },
     Reply {
         text: String,
     },
@@ -187,6 +191,12 @@ pub(crate) fn resolve(tool: &str, args: &Value, prompt: &str, at: Situation<'_>)
                 Some(_) => numbered(args, at.conversations),
                 None => at.open_conversation,
             },
+        },
+        "sign_out" => PromptIntent::SignOut {
+            everywhere: args
+                .get("everywhere")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         },
         "retry_answer" => match at.open_conversation {
             Some(id) => PromptIntent::RetryAnswer { id },
@@ -316,6 +326,7 @@ number for the open one (\"delete this chat\"). A question is ask_about_code eve
 past conversation has the same title: asking again means answering again.
 - \"Try again\" or \"retry\" on its own, after an answer failed: retry_answer. With anything \
 added (\"try again, but only the tests\") it is a new question, ask_about_code.
+- Signing out: sign_out, with everywhere true only for \"everywhere\" or \"all devices\".
 - Greetings, thanks, questions about this app, or anything else: reply, in one or two short \
 sentences.
 
@@ -575,6 +586,14 @@ mod tests {
         assert_eq!(
             run("retry_answer", json!({})),
             PromptIntent::RetryAnswer { id: first }
+        );
+        assert_eq!(
+            run("sign_out", json!({})),
+            PromptIntent::SignOut { everywhere: false }
+        );
+        assert_eq!(
+            run("sign_out", json!({ "everywhere": true })),
+            PromptIntent::SignOut { everywhere: true }
         );
         let nothing_open = Situation {
             open_conversation: None,

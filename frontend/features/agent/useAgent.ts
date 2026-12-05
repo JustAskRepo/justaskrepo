@@ -7,6 +7,8 @@ import {
   getConversation,
   isSignedOut,
   listConversations,
+  logout,
+  logoutAll,
   replyStreamUrl,
   resolveIntent,
   retryReply,
@@ -24,7 +26,7 @@ import type { RepoSummary } from "@/types/api";
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 const HELP =
-  "Ask anything about your code: mention a repository with @ and I'll answer from its index, with links to the exact lines. I can also list your repositories and how current each index is, queue indexing or keep an index up to date by itself (\"keep @repo up to date\"), add repositories through GitHub, have a failed answer written again (\"try again\"), show your past conversations (\"history\"), reopen or delete one by what it was about, and start a fresh one (\"new chat\").";
+  "Ask anything about your code: mention a repository with @ and I'll answer from its index, with links to the exact lines. I can also list your repositories and how current each index is, queue indexing or keep an index up to date by itself (\"keep @repo up to date\"), add repositories through GitHub, have a failed answer written again (\"try again\"), show your past conversations (\"history\"), reopen or delete one by what it was about, and start a fresh one (\"new chat\"). \"Sign out\" signs you out here, and \"sign out everywhere\" on every device.";
 
 /** How long the backend router gets before the local parser answers instead. */
 const ROUTER_DEADLINE_MS = 3500;
@@ -220,6 +222,22 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
         case "ask":
         case "retry":
           return [];
+        case "signOut": {
+          if (intent.everywhere && !intent.confirmed) {
+            return [{
+              type: "confirm",
+              prompt: "Sign out on every device, this one included? Each will need to sign in with GitHub again.",
+              action: "Sign out everywhere",
+              then: { ...intent, confirmed: true },
+              state: "pending",
+            }];
+          }
+          await (intent.everywhere ? logoutAll() : logout());
+          closeStreams();
+          // A full navigation: every cached state on this page is about a signed-out visitor now.
+          window.location.href = "/";
+          return [text(intent.everywhere ? "Signed out everywhere." : "Signed out.")];
+        }
         case "newChat":
           conversation.current = null;
           return [text("Fresh conversation. What do you want to know?")];

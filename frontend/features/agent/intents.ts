@@ -32,6 +32,8 @@ export function fromWire(wire: WireIntent): Intent | null {
       return { kind: "deleteChat", conversationId: wire.conversation_id, confirmed: false };
     case "retry_answer":
       return { kind: "retry", conversationId: wire.conversation_id };
+    case "sign_out":
+      return { kind: "signOut", everywhere: wire.everywhere, confirmed: false };
     case "reply":
       return { kind: "say", text: wire.text };
     case "install":
@@ -156,6 +158,10 @@ export function parseIntent(
   if (/^(refresh|sync|reload)\b/.test(t)) return { kind: "refresh" };
 
   if (/^(new (chat|conversation|thread)|start (over|fresh)|clear|reset)\b/.test(t)) return { kind: "newChat" };
+
+  if (/^(please )?(sign|log) ?(me )?out\b|^logout\b/.test(t)) {
+    return { kind: "signOut", everywhere: /\b(everywhere|all (my )?(devices|sessions)|every (device|session))\b/.test(t), confirmed: false };
+  }
 
   // The whole message: "try again with the tests" is a new question.
   if (/^(please )?(try (that |it )?again|retry|regenerate|again)( please)?[.!]*$/.test(t)) {

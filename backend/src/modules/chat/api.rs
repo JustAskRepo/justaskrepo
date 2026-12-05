@@ -407,6 +407,10 @@ pub enum PromptIntentResponse {
     RetryAnswer {
         conversation_id: ConversationId,
     },
+    /// End this session, or `everywhere`, every session of this user's.
+    SignOut {
+        everywhere: bool,
+    },
 }
 
 #[tracing::instrument(skip(ctx, query), fields(user_id = query.user_id.0, repositories = query.repositories.len()))]

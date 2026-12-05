@@ -144,6 +144,7 @@ export type WireIntent =
   | { kind: "open_conversation"; conversation_id: string }
   | { kind: "delete_conversation"; conversation_id: string | null }
   | { kind: "retry_answer"; conversation_id: string }
+  | { kind: "sign_out"; everywhere: boolean }
   | { kind: "reply"; text: string };
 
 /** GET /chat/conversations row. */

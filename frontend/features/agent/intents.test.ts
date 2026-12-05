@@ -29,6 +29,7 @@ describe("fromWire", () => {
     [{ kind: "status", repository_ids: ["1"] }, { kind: "status", repoIds: ["1"] }],
     [{ kind: "index", repository_ids: ["1"] }, { kind: "index", repoIds: ["1"], branch: null, confirmed: false }],
     [{ kind: "retry_answer", conversation_id: "c" }, { kind: "retry", conversationId: "c" }],
+    [{ kind: "sign_out", everywhere: true }, { kind: "signOut", everywhere: true, confirmed: false }],
     [
       { kind: "index", repository_ids: ["1"], branch: "dev" },
       { kind: "index", repoIds: ["1"], branch: "dev", confirmed: false },
@@ -68,6 +69,9 @@ describe("parseIntent", () => {
     ["sync", { kind: "refresh" }],
     ["new chat", { kind: "newChat" }],
     ["try again", { kind: "retry", conversationId: "open-1" }],
+    ["sign out", { kind: "signOut", everywhere: false, confirmed: false }],
+    ["log me out of all devices", { kind: "signOut", everywhere: true, confirmed: false }],
+    ["logout everywhere", { kind: "signOut", everywhere: true, confirmed: false }],
     ["Retry please!", { kind: "retry", conversationId: "open-1" }],
     ["try again with the tests", { kind: "ask", repoIds: ["2"], question: "try again with the tests" }],
     ["start over", { kind: "newChat" }],
