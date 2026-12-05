@@ -20,7 +20,7 @@ frontend/
   components/                        # dumb, reusable presentational components (markdown.tsx renders answers)
   features/                          # feature-scoped UI + logic
     agent/                           # thread, prompt bar, reply blocks, intent → action (thread.ts: the pure reducer)
-    repos/{useRepos.ts,status.ts,RepoStatusBadge.tsx}
+    repos/{useRepos.ts,status.ts,progress.ts,RepoStatusBadge.tsx}  # list, and live job progress while indexing
     chat/{stream.ts,sse.ts}          # follows one answer: fetch + SSE parser; reads it back when refused or dropped
   lib/                               # client-only helpers
     api-client.ts                    # typed fetch -> Axum /api/*, + auth URLs

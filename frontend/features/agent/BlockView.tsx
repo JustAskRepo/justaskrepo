@@ -2,6 +2,7 @@ import GitHubButton from "@/components/github-button";
 import InstallAppButton from "@/components/install-app-button";
 import Answer from "@/features/agent/Answer";
 import RepoRows from "@/features/agent/RepoRows";
+import type { JobProgress } from "@/features/repos/progress";
 import { timeAgo } from "@/lib/format";
 import type { Block } from "@/features/agent/types";
 import type { RepoSummary } from "@/types/api";
@@ -16,10 +17,11 @@ export interface BlockHandlers {
 export default function BlockView({
   block,
   repos,
+  progress,
   onPick,
   onDecide,
   onOpenConversation,
-}: { block: Block; repos: RepoSummary[] } & BlockHandlers) {
+}: { block: Block; repos: RepoSummary[]; progress: Record<string, JobProgress> } & BlockHandlers) {
   const pick = (ids: string[]) => repos.filter((r) => ids.includes(r.repository_id));
 
   switch (block.type) {
@@ -28,7 +30,7 @@ export default function BlockView({
 
     case "repos":
     case "progress":
-      return <RepoRows repos={pick(block.repoIds)} onPick={onPick} />;
+      return <RepoRows repos={pick(block.repoIds)} progress={progress} onPick={onPick} />;
 
     case "connect":
       return block.target === "signin" ? (

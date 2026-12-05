@@ -17,7 +17,7 @@ import AccountOrb from "@/features/session/AccountOrb";
  * redirect lands here.
  */
 export default function DashboardPage() {
-  const { repos, error, refresh, reload } = useRepos();
+  const { repos, error, refresh, reload, progress } = useRepos();
   const { turns, submit, decide, openConversation, contextRepoId, setContextRepoId } = useAgent({
     repos,
     reposError: error,
@@ -38,7 +38,7 @@ export default function DashboardPage() {
           {turns.length === 0 ? (
             <Welcome repos={repos} error={error} onSuggest={submit} />
           ) : (
-            <Thread turns={turns} repos={repos ?? []} onPick={setContextRepoId} onDecide={decide} onOpenConversation={openConversation} />
+            <Thread turns={turns} repos={repos ?? []} progress={progress} onPick={setContextRepoId} onDecide={decide} onOpenConversation={openConversation} />
           )}
         </div>
       </main>

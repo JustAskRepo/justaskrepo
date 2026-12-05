@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import BlockView from "@/features/agent/BlockView";
 import type { Intent, Turn } from "@/features/agent/types";
+import type { JobProgress } from "@/features/repos/progress";
 import type { RepoSummary } from "@/types/api";
 
 function Thinking() {
@@ -18,12 +19,14 @@ function Thinking() {
 export default function Thread({
   turns,
   repos,
+  progress,
   onPick,
   onDecide,
   onOpenConversation,
 }: {
   turns: Turn[];
   repos: RepoSummary[];
+  progress: Record<string, JobProgress>;
   onPick: (repoId: string) => void;
   onOpenConversation: (id: string) => void;
   onDecide: (turnId: string, index: number, then: Intent, accept: boolean) => void;
@@ -57,6 +60,7 @@ export default function Thread({
                   key={i}
                   block={block}
                   repos={repos}
+                  progress={progress}
                   onPick={onPick}
                   onOpenConversation={onOpenConversation}
                   onDecide={(accept) =>

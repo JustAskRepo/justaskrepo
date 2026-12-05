@@ -1,4 +1,4 @@
-import type { IndexStatus } from "@/types/api";
+import type { IndexStatus, JobStage } from "@/types/api";
 
 /**
  * One place that decides how every index state looks and reads. Colour is
@@ -110,4 +110,16 @@ export function tallyByStatus(
   return STATUS_ORDER.map((status) => ({ status, count: counts.get(status) ?? 0 })).filter(
     (tally) => tally.count > 0,
   );
+}
+
+const STAGE_LABEL: Record<JobStage, string> = {
+  cloning: "Fetching code",
+  chunking: "Splitting into chunks",
+  embedding: "Embedding",
+  storing: "Saving",
+};
+
+/** What a running job is doing, or that it has yet to start. */
+export function stageLabel(stage: JobStage | null): string {
+  return stage ? STAGE_LABEL[stage] : "Waiting to start";
 }
