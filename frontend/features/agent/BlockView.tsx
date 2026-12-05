@@ -75,7 +75,9 @@ export default function BlockView({
       );
 
     case "answer":
-      return <Answer text={block.text} citations={block.citations} state={block.state} error={block.error} />;
+      return (
+        <Answer text={block.text} citations={block.citations} state={block.state} error={block.error} note={block.note} />
+      );
 
     case "conversations":
       return (

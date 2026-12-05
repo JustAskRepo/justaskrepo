@@ -51,6 +51,14 @@ describe("reducer", () => {
     ]);
   });
 
+  it("appends blocks to the named agent turn", () => {
+    const signIn: Block = { type: "connect", target: "signin" };
+    expect(reducer([agent("a", [waiting], false), user("u")], { type: "append", id: "a", blocks: [signIn] })).toEqual([
+      agent("a", [waiting, signIn], false),
+      user("u"),
+    ]);
+  });
+
   it("records the decision on the confirm block at that index only", () => {
     const confirm: Block = {
       type: "confirm",
@@ -92,6 +100,32 @@ describe("applyFrame", () => {
       ...waiting,
       state: "failed",
       error: "Gemini is down",
+    });
+  });
+
+  const partial: AnswerBlock = { ...waiting, state: "streaming", text: "Hal" };
+
+  it("keeps the partial text and adds a note while the answer is written elsewhere", () => {
+    const elsewhere = applyFrame(partial, { type: "elsewhere" });
+    expect(elsewhere).toMatchObject({ state: "streaming", text: "Hal", note: expect.stringContaining("Still being written") });
+    expect(applyFrame(elsewhere, { type: "token", delta: "f" }).note).toBeUndefined();
+  });
+
+  it("replaces whatever streamed with the answer read back", () => {
+    const settled = applyFrame(partial, {
+      type: "settled",
+      text: "Half [1]",
+      citations: [citation],
+      failed: true,
+      error: "Cut off",
+    });
+    expect(settled).toEqual({ ...waiting, state: "failed", text: "Half [1]", citations: [citation], error: "Cut off" });
+  });
+
+  it("starts the text over when a new generation sends its sources", () => {
+    expect(applyFrame(partial, { type: "sources", citations: [citation] })).toEqual({
+      ...waiting,
+      citations: [citation],
     });
   });
 });

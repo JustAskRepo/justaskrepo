@@ -370,7 +370,7 @@ rejection is a plain `401` with a body the client can read.
 POST /api/chat/…          ← the question: a normal cookie-authenticated request
       │                      (an unsafe method, so the Origin check covers it)
       ▼
-GET  /api/chat/…/stream   ← the answer: EventSource, cookie sent automatically
+GET  /api/chat/…/stream   ← the answer: fetch-read SSE, cookie sent automatically
       │
       ├─ require_session resolves the session from the cookie
       ├─ 401 (with a readable body) if it is missing or expired
@@ -386,22 +386,22 @@ implemented**. See ADR-008 §7.
 
 **Two properties worth knowing:**
 
-- **Reconnects re-authenticate.** `EventSource` reconnects on its own, and each attempt is
-  a fresh cookie-authenticated request. An expired session ends the stream with a `401`
-  instead of leaving a socket that silently stops producing.
+- **Repeats re-authenticate.** Each stream request is a fresh cookie-authenticated
+  request. An expired session ends the stream with a `401` instead of leaving a socket that
+  silently stops producing.
 - **A cross-site page cannot open one.** `SameSite=Lax` withholds the cookie from a
-  cross-site `EventSource`, and with no CORS headers the browser refuses the response
+  cross-site request, and with no CORS headers the browser refuses the response
   regardless.
 
 **Deployment note.** A browser allows roughly six concurrent HTTP/1.1 connections per
 origin, so a long-lived stream per tab can starve other requests. Under HTTP/2 the streams
 are multiplexed and this does not arise — terminate TLS with HTTP/2 enabled.
 
-> **Frontend.** `frontend/features/chat/stream.ts` reads the reply with a plain
-> `EventSource` and no session argument, shipped 2026-12-04. It closes on any transport
-> error instead of letting `EventSource` reconnect into an answer that is still being
-> written (ADR-011 §2). The WebSocket-era helpers (`getWsTicket`, `chatSocketUrl`,
-> `WsTicket`, `useChatSocket`) are all gone.
+> **Frontend.** `frontend/features/chat/stream.ts` reads the reply with `fetch` and no
+> session argument (an `EventSource` until 2026-12-05, which hid the status of a refused
+> stream). It never reconnects into an answer that is still being written; it reads the
+> conversation back instead (ADR-011 §2). The WebSocket-era helpers (`getWsTicket`,
+> `chatSocketUrl`, `WsTicket`, `useChatSocket`) are all gone.
 
 ---
 
@@ -543,7 +543,8 @@ Tracked here so they don't get lost between this document and ADR-008.
       ticket mechanism is deleted rather than implemented (ADR-008 §7), and
       `getWsTicket`, `chatSocketUrl`, and the `WsTicket` DTO are gone from the frontend
 - [x] Chat streams over SSE end to end — shipped 2026-12-04. `useChatSocket.ts` was
-      replaced by `features/chat/stream.ts`, a plain `EventSource` with no session argument
+      replaced by `features/chat/stream.ts`, read with `fetch` since 2026-12-05 and with no
+      session argument
 - [x] The post-login redirect no longer hardcodes `/dashboard/` — shipped 2026-09-09. The
       callback reconciles the user's installations with the access token before it is
       dropped, then asks `installations` whether any grant is usable and sends the user to

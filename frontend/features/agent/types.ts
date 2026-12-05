@@ -36,7 +36,8 @@ export type Block =
   | { type: "confirm"; prompt: string; action: string; then: Intent; state: "pending" | "accepted" | "declined" }
   | { type: "connect"; target: "signin" | "install" }
   | { type: "error"; error: FriendlyError }
-  | { type: "answer"; text: string; citations: ChatCitation[]; state: AnswerState; error?: string }
+  /** `note` says why an unsettled answer is not streaming. */
+  | { type: "answer"; text: string; citations: ChatCitation[]; state: AnswerState; error?: string; note?: string }
   | { type: "conversations"; items: ConversationSummary[] };
 
 /** `waiting` until the first token, `streaming` while text arrives. */

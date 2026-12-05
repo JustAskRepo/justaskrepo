@@ -12,11 +12,13 @@ export default function Answer({
   citations,
   state,
   error,
+  note,
 }: {
   text: string;
   citations: ChatCitation[];
   state: AnswerState;
   error?: string;
+  note?: string;
 }) {
   const byNumber = new Map(citations.map((c) => [c.number, c]));
   const numbers = [...text.matchAll(/\[(\d{1,3}(?:\s*,\s*\d{1,3})*)\]/g)].flatMap((m) => m[1].split(",").map(Number));
@@ -42,16 +44,22 @@ export default function Answer({
     );
   };
 
+  const settled = state === "done" || state === "failed";
+  const searching = citations.length > 0 ? `Reading ${citations.length} matching snippets…` : "Searching the code…";
+  const status = settled ? null : (note ?? (state === "waiting" ? searching : null));
+
   return (
     <div className="flex flex-col gap-3">
-      {state === "waiting" ? (
-        <p className="text-sm text-muted" role="status">
-          {citations.length > 0 ? `Reading ${citations.length} matching snippets…` : "Searching the code…"}
-        </p>
-      ) : (
-        <div className={state === "streaming" ? "stream-caret" : undefined}>
+      {text !== "" && (
+        <div className={state === "streaming" && !note ? "stream-caret" : undefined}>
           <Markdown text={text} cite={cite} />
         </div>
+      )}
+
+      {status && (
+        <p className="text-sm text-muted" role="status">
+          {status}
+        </p>
       )}
 
       {state === "failed" && error && (
@@ -60,7 +68,7 @@ export default function Answer({
         </p>
       )}
 
-      {(state === "done" || state === "failed") && cited.length > 0 && (
+      {settled && cited.length > 0 && (
         <details className="group text-xs text-muted">
           <summary className="cursor-pointer select-none list-none text-faint hover:text-muted">
             {cited.length} source{cited.length === 1 ? "" : "s"}

@@ -1,5 +1,6 @@
+import type { ReplyUpdate } from "@/features/chat/stream";
 import type { Block, Turn } from "@/features/agent/types";
-import type { ChatFrame, ConversationDetail } from "@/types/api";
+import type { ConversationDetail } from "@/types/api";
 
 /**
  * What each event does to the thread, kept free of React so it can be tested
@@ -10,8 +11,9 @@ export type Action =
   | { type: "push"; turn: Turn }
   | { type: "replace"; turns: Turn[] }
   | { type: "keep"; id: string }
-  | { type: "frame"; id: string; frame: ChatFrame }
+  | { type: "frame"; id: string; frame: ReplyUpdate }
   | { type: "settle"; id: string; blocks: Block[] }
+  | { type: "append"; id: string; blocks: Block[] }
   | { type: "decide"; id: string; index: number; state: "accepted" | "declined" };
 
 /** Unique across hot reloads and reopened conversations, unlike a counter. */
@@ -35,6 +37,10 @@ export function reducer(turns: Turn[], action: Action): Turn[] {
       return turns.map((t) =>
         t.id === action.id && t.role === "agent" ? { ...t, blocks: action.blocks, busy: false } : t,
       );
+    case "append":
+      return turns.map((t) =>
+        t.id === action.id && t.role === "agent" ? { ...t, blocks: [...t.blocks, ...action.blocks] } : t,
+      );
     case "decide":
       return turns.map((t) =>
         t.id === action.id && t.role === "agent"
@@ -51,17 +57,32 @@ export function reducer(turns: Turn[], action: Action): Turn[] {
 
 type AnswerBlock = Extract<Block, { type: "answer" }>;
 
-/** Folds one stream frame into the answer it belongs to. */
-export function applyFrame(answer: AnswerBlock, frame: ChatFrame): AnswerBlock {
-  switch (frame.type) {
+const ELSEWHERE = "Still being written. It will appear here when it's done.";
+
+/** Folds one update into the answer it belongs to. */
+export function applyFrame(answer: AnswerBlock, update: ReplyUpdate): AnswerBlock {
+  switch (update.type) {
+    // Sent once, before any token. A generation that took over an abandoned
+    // answer sends it again, and starts the text over.
     case "sources":
-      return { ...answer, citations: frame.citations };
+      return { ...answer, citations: update.citations, text: "", state: "waiting", note: undefined };
     case "token":
-      return { ...answer, state: "streaming", text: answer.text + frame.delta };
+      return { ...answer, state: "streaming", text: answer.text + update.delta, note: undefined };
     case "done":
-      return { ...answer, state: "done" };
+      return { ...answer, state: "done", note: undefined };
     case "error":
-      return { ...answer, state: "failed", error: frame.message };
+      return { ...answer, state: "failed", error: update.message, note: undefined };
+    case "elsewhere":
+      return { ...answer, note: ELSEWHERE };
+    case "settled":
+      return {
+        ...answer,
+        text: update.text,
+        citations: update.citations,
+        state: update.failed ? "failed" : "done",
+        error: update.error ?? undefined,
+        note: undefined,
+      };
   }
 }
 

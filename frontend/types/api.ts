@@ -78,7 +78,7 @@ export interface ChatCitation {
   end_line: number;
 }
 
-/** 202 response from POST /chat/messages. Open `stream_url` with an EventSource. */
+/** 202 response from POST /chat/messages. The answer is read from `stream_url`. */
 export interface SentMessage {
   conversation_id: string;
   message_id: string;

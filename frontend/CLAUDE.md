@@ -21,7 +21,7 @@ frontend/
   features/                          # feature-scoped UI + logic
     agent/                           # thread, prompt bar, reply blocks, intent → action (thread.ts: the pure reducer)
     repos/{useRepos.ts,status.ts,RepoStatusBadge.tsx}
-    chat/stream.ts                   # reads one answer off its SSE stream (EventSource)
+    chat/{stream.ts,sse.ts}          # follows one answer: fetch + SSE parser; reads it back when refused or dropped
   lib/                               # client-only helpers
     api-client.ts                    # typed fetch -> Axum /api/*, + auth URLs
     format.ts
@@ -45,8 +45,9 @@ for any of them, you've drifted from the plan — the answer lives in Axum, not 
 1. **Browser → Axum directly.** All data access goes through `lib/api-client.ts`, which hits
    relative `/api/*` on the same origin with `credentials: "include"`. No API base URL env var —
    same-origin relative paths are frozen-safe and need no `NEXT_PUBLIC_*`. Chat streams over
-   **SSE**, not a WebSocket: the reply arrives on an `EventSource` that carries the session
-   cookie like any other same-origin request — there is no ticket (ADR-008 §7).
+   **SSE**, not a WebSocket, read with `fetch` (`features/chat/stream.ts`) so the status of a
+   refused stream is visible. It carries the session cookie like any other same-origin
+   request — there is no ticket (ADR-008 §7).
 2. **Auth belongs to Axum.** Sign-in is a full-page navigation to `githubLoginUrl()`
    (`/api/auth/github`). Axum runs the OAuth dance and sets an httpOnly session cookie;
    the browser sends it automatically on every `/api/*` call. The frontend never sees a token,

@@ -141,11 +141,12 @@ What SSE gives up is client-to-server streaming, which chat does not need: a que
 one request and the answer is the stream. The message goes up as a `POST` (covered by the
 `Origin` check) and the reply comes back on a `GET` stream. A cross-site page cannot open
 that stream against us twice over — `SameSite=Lax` withholds the cookie from a cross-site
-`EventSource`, and with no CORS headers the browser refuses the response regardless.
+request, and with no CORS headers the browser refuses the response regardless.
 
-Two consequences come with it, both acceptable. SSE reconnects on its own, and each
-reconnect is a fresh cookie-authenticated request — so an expired session ends the stream
-with a `401` instead of a socket that silently stops producing. And a browser allows about
+Two consequences come with it, both acceptable. Every stream request, the client's repeat
+after a dropped connection included, is a fresh cookie-authenticated request — so an
+expired session ends the stream with a `401` instead of a socket that silently stops
+producing. And a browser allows about
 six concurrent HTTP/1.1 connections per origin, so a long-lived stream per tab can starve
 other requests on HTTP/1.1; under HTTP/2 the streams are multiplexed and it is a non-issue.
 

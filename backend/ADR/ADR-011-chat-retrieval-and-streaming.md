@@ -83,8 +83,8 @@ available. It was declined for three reasons:
 - **Retrieval can change without touching `chat`.** Hybrid search, re-ranking, or a second
   index are all swaps in what the route passes in.
 
-**Two requests (2)** because `EventSource` can only `GET`, and a `GET` must not create the
-question. The `POST` is covered by the session layer's Origin check.
+**Two requests (2)** because the stream is a `GET` that a client may repeat, and a `GET`
+must not create the question. The `POST` is covered by the session layer's Origin check.
 
 **Detached generation (2).** If generation ran inside the request, closing the tab would
 leave a half-written answer that every later stream request found `streaming` and could
@@ -112,10 +112,11 @@ losing access says nothing about another member's, so only theirs go.
 - **Negative:** The route holds the most orchestration of any route in the crate: three
   modules and a fallback that fails the answer when a search fails.
 - **Negative:** Unlike progress, answers are not streamed through Valkey, so a reconnect
-  during generation is refused (`409`) rather than resumed mid-answer. The client reads the
-  finished answer back from the conversation.
-- **Mitigation:** The `409` window is one answer long (seconds), and the frontend closes
-  the `EventSource` on any error rather than letting it retry into that window.
+  during generation is refused (`409`) rather than resumed mid-answer.
+- **Mitigation:** The frontend reads the stream with `fetch`, never reconnects into the
+  `409` window, and on a refused or dropped stream reads the conversation until the answer
+  settles. An answer still unsettled after the three-minute stale window has lost its
+  writer, so the client asks for the stream again, which takes the answer over.
 
 ## Review Trigger
 

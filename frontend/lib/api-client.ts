@@ -111,9 +111,9 @@ export function startIndexing(
  *
  * Starts a conversation over `repositoryIds` when `conversationId` is null;
  * an existing conversation keeps the repositories it started with. The answer
- * is read from `stream_url` with an `EventSource` (`features/chat/stream.ts`),
- * which carries the session cookie like any same-origin request — no ticket
- * (ADR-008 §7). `409` means the previous answer is still being written.
+ * is read from `stream_url` by `followReply` (`features/chat/stream.ts`), a
+ * fetch that carries the session cookie like any same-origin request — no
+ * ticket (ADR-008 §7). `409` means the previous answer is still being written.
  */
 export function sendChatMessage(input: {
   conversationId: string | null;
@@ -163,8 +163,8 @@ export function listConversations(limit = 20): Promise<ConversationSummary[]> {
 }
 
 /** GET /api/chat/conversations/:id. */
-export function getConversation(id: string): Promise<ConversationDetail> {
-  return request<ConversationDetail>(`/chat/conversations/${encodeURIComponent(id)}`);
+export function getConversation(id: string, signal?: AbortSignal): Promise<ConversationDetail> {
+  return request<ConversationDetail>(`/chat/conversations/${encodeURIComponent(id)}`, { signal });
 }
 
 /** DELETE /api/chat/conversations/:id — answers `204`. */
