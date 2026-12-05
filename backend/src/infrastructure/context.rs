@@ -174,6 +174,7 @@ impl ChatContext {
 pub struct RateLimits {
     pub auth: RateLimitPolicy,
     pub chat: RateLimitPolicy,
+    pub refresh: RateLimitPolicy,
 }
 
 #[derive(Clone)]
@@ -236,6 +237,11 @@ impl From<&RateLimitConfig> for RateLimits {
                 name: "chat",
                 max_requests: config.chat_max_requests,
                 window: config.chat_window,
+            },
+            refresh: RateLimitPolicy {
+                name: "refresh",
+                max_requests: config.refresh_max_requests,
+                window: config.refresh_window,
             },
         }
     }

@@ -8,10 +8,9 @@ use crate::infrastructure::context::AuthContext;
 use crate::modules::auth::domain::github_profile::GitHubProfile;
 use crate::shared_kernel::{error::AppError, types::GitHubId};
 
-const GITHUB_API: &str = "https://api.github.com";
+use crate::infrastructure::github::{ACCEPT_JSON, API as GITHUB_API, API_VERSION};
+
 const GITHUB_OAUTH: &str = "https://github.com/login/oauth";
-const API_VERSION: &str = "2026-03-10";
-const ACCEPT_JSON: &str = "application/vnd.github+json";
 
 pub(in crate::modules::auth) fn build_authorize_url(
     state: &str,

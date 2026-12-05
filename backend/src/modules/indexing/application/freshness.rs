@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use chrono::{TimeDelta, Utc};
 use secrecy::SecretString;
+use tokio::task::{JoinError, JoinSet};
 
 use crate::{
     infrastructure::AppContext,
@@ -24,12 +25,24 @@ use crate::modules::indexing::infrastructure::job_repository::{self, HeadCheck};
 /// tick stays well inside the installation's rate limit.
 const SWEEP_BATCH: i64 = 20;
 
+/// GitHub requests in flight at once. A refresh of fifty repositories then
+/// takes a few round trips rather than fifty, without bursting past GitHub's
+/// secondary rate limit on concurrent requests.
+const CONCURRENT_CHECKS: usize = 8;
+
 /// Resolves each branch head and stores it. Returns how many were checked and
 /// how many have moved past their index. One failure is logged and skipped;
 /// the next interval retries it.
 pub(crate) async fn check(checks: Vec<HeadCheck>, ctx: &AppContext) -> (usize, usize) {
     let mut tokens: HashMap<InstallationId, Option<SecretString>> = HashMap::new();
+    let mut running = JoinSet::new();
     let (mut checked, mut behind) = (0, 0);
+    let mut tally = |outcome: Result<Option<bool>, JoinError>| {
+        if let Ok(Some(moved)) = outcome {
+            checked += 1;
+            behind += usize::from(moved);
+        }
+    };
 
     for check in checks {
         let token = match tokens.get(&check.installation_id) {
@@ -51,17 +64,27 @@ pub(crate) async fn check(checks: Vec<HeadCheck>, ctx: &AppContext) -> (usize, u
         };
         let Some(token) = token else { continue };
 
-        match head_of(&check, &token, ctx).await {
-            Ok(moved) => {
-                checked += 1;
-                behind += usize::from(moved);
-            }
-            Err(error) => tracing::warn!(
-                %error,
-                repository = %check.full_name,
-                "could not check where the indexed branch is"
-            ),
+        if running.len() >= CONCURRENT_CHECKS
+            && let Some(outcome) = running.join_next().await
+        {
+            tally(outcome);
         }
+        let ctx = ctx.clone();
+        running.spawn(async move {
+            head_of(&check, &token, &ctx)
+                .await
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        %error,
+                        repository = %check.full_name,
+                        "could not check where the indexed branch is"
+                    )
+                })
+                .ok()
+        });
+    }
+    while let Some(outcome) = running.join_next().await {
+        tally(outcome);
     }
     (checked, behind)
 }

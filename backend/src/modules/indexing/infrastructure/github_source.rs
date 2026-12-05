@@ -16,8 +16,7 @@ use tar::{Archive, EntryType};
 use crate::modules::indexing::domain::chunk::{FileKind, classify};
 use crate::shared_kernel::{error::AppError, types::RepoFullName};
 
-const API: &str = "https://api.github.com";
-const API_VERSION: &str = "2022-11-28";
+use crate::infrastructure::github::{ACCEPT_JSON, API, API_VERSION};
 
 /// Hard ceiling on the compressed archive. Past this the repository is not one
 /// we can embed within `max_chunks` anyway, so stop downloading early.
@@ -83,7 +82,7 @@ pub(in crate::modules::indexing) async fn fetch_files(
 ) -> Result<Vec<SourceFile>, AppError> {
     let mut res = checked(
         http.get(format!("{API}/repos/{repo}/tarball/{commit_sha}"))
-            .header(header::ACCEPT, "application/vnd.github+json")
+            .header(header::ACCEPT, ACCEPT_JSON)
             .header("X-GitHub-Api-Version", API_VERSION)
             .bearer_auth(token.expose_secret())
             .send()

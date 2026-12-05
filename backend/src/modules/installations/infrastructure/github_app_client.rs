@@ -21,8 +21,7 @@ use crate::modules::installations::infrastructure::github_api::{
 use crate::shared_kernel::{error::AppError, types::InstallationId};
 
 const GITHUB: &str = "https://github.com";
-const API_VERSION: &str = "2026-03-10";
-const ACCEPT_JSON: &str = "application/vnd.github+json";
+use crate::infrastructure::github::{ACCEPT_JSON, API_VERSION};
 
 /// GitHub rejects a JWT whose `iat` is in its future, and clocks disagree. The
 /// documented remedy is to backdate the issue time.

@@ -72,7 +72,7 @@ mod tests {
 
     use deadpool_redis::{Config, Runtime};
 
-    /// The dev compose file's Valkey, on the test database index.
+    /// The local Valkey the stack tests run against, on the test database index.
     const VALKEY_URL: &str = "redis://localhost:6380/1";
 
     #[tokio::test]

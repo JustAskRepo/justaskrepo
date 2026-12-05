@@ -325,6 +325,8 @@ fn config(database_url: String, valkey_url: String) -> AppConfig {
             auth_window: Duration::from_secs(60),
             chat_max_requests: 20,
             chat_window: Duration::from_secs(60),
+            refresh_max_requests: 6,
+            refresh_window: Duration::from_secs(60),
         },
         events: EventBusConfig {
             channel_capacity: 256,

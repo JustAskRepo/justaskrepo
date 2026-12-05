@@ -17,9 +17,8 @@ use crate::shared_kernel::{
     types::{InstallationId, RepoFullName, RepositoryId},
 };
 
-pub(in crate::modules::installations) const GITHUB_API: &str = "https://api.github.com";
-const API_VERSION: &str = "2026-03-10";
-const ACCEPT_JSON: &str = "application/vnd.github+json";
+pub(in crate::modules::installations) use crate::infrastructure::github::API as GITHUB_API;
+use crate::infrastructure::github::{ACCEPT_JSON, API_VERSION};
 
 pub(in crate::modules::installations) const PER_PAGE: usize = 100;
 

@@ -7,7 +7,7 @@
 // queries. Its single command turns a verified HTTP
 // request into a call on whichever module owns the thing that changed.
 
-use axum::body::Bytes;
+use bytes::Bytes;
 use tokio::task::JoinHandle;
 
 use crate::modules::webhooks::application::commands::receive_github_webhook;
@@ -31,10 +31,9 @@ pub async fn subscribe(_ctx: &AppContext) -> Vec<JoinHandle<()>> {
 /// axum's `Json` extractor included — changes the digest and turns every genuine
 /// delivery into a rejection.
 ///
-/// Holding an axum type is the one concession this module makes to the
-/// framework, and it is `Bytes` rather than `Request` deliberately: the route
-/// still does the extracting, and nothing here knows about headers, methods or
-/// status codes.
+/// `bytes::Bytes`, the type axum's extractor already hands over, so the route
+/// passes the body through without a copy and this module still compiles
+/// without axum: nothing here knows about headers, methods or status codes.
 #[derive(Debug)]
 pub struct ReceiveGitHubWebhookCommand {
     pub event: String,

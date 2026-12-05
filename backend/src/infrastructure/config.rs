@@ -115,6 +115,11 @@ pub struct RateLimitConfig {
     /// generation, so this is a spend limit as much as an abuse limit.
     pub chat_max_requests: u32,
     pub chat_window: Duration,
+    /// Deliberate refreshes (`?refresh=1`) per user per window. Each asks
+    /// GitHub about every indexed repository the user can see; past the limit
+    /// the list is still served, from what was last checked.
+    pub refresh_max_requests: u32,
+    pub refresh_window: Duration,
 }
 
 #[derive(Debug)]
@@ -230,6 +235,8 @@ impl AppConfig {
                 auth_window: seconds_or("AUTH_RATE_LIMIT_WINDOW_SECS", "60")?,
                 chat_max_requests: parsed_or("CHAT_RATE_LIMIT_MAX_REQUESTS", "20")?,
                 chat_window: seconds_or("CHAT_RATE_LIMIT_WINDOW_SECS", "60")?,
+                refresh_max_requests: parsed_or("REFRESH_RATE_LIMIT_MAX_REQUESTS", "6")?,
+                refresh_window: seconds_or("REFRESH_RATE_LIMIT_WINDOW_SECS", "60")?,
             },
             events: EventBusConfig {
                 channel_capacity: parsed_or("EVENT_BUS_CHANNEL_CAPACITY", "256")?,
@@ -307,9 +314,41 @@ impl AppConfig {
             ));
         }
 
+        if self.rate_limit.refresh_max_requests == 0 || self.rate_limit.refresh_window.is_zero() {
+            return Err(ConfigError::Inconsistent(
+                "REFRESH_RATE_LIMIT_MAX_REQUESTS and REFRESH_RATE_LIMIT_WINDOW_SECS must both \
+                 be above 0; either at 0 means no refresh ever reaches GitHub"
+                    .to_owned(),
+            ));
+        }
+
         if self.chat.max_sources == 0 || self.chat.max_question_chars == 0 {
             return Err(ConfigError::Inconsistent(
                 "CHAT_MAX_SOURCES and CHAT_MAX_QUESTION_CHARS must be above 0".to_owned(),
+            ));
+        }
+
+        if self.indexing.poll_interval.is_zero() || self.indexing.poll_interval.as_secs() > 60 {
+            return Err(ConfigError::Inconsistent(format!(
+                "INDEXING_POLL_INTERVAL_SECS is {}s; it must be 1 to 60. At 0 idle workers \
+                 query Postgres in a busy loop, and past a minute a queued job waits that long",
+                self.indexing.poll_interval.as_secs()
+            )));
+        }
+
+        if self.indexing.stale_after.as_secs() < 60 {
+            return Err(ConfigError::Inconsistent(format!(
+                "INDEXING_STALE_AFTER_SECS is {}s; under a minute, a job busy downloading or \
+                 embedding between heartbeats is presumed dead and run twice",
+                self.indexing.stale_after.as_secs()
+            )));
+        }
+
+        if self.indexing.max_file_bytes == 0 || self.indexing.max_chunks == 0 {
+            return Err(ConfigError::Inconsistent(
+                "INDEXING_MAX_FILE_BYTES and INDEXING_MAX_CHUNKS must be above 0; at 0 every \
+                 repository indexes to nothing or fails. 0 is a typo, not a switch."
+                    .to_owned(),
             ));
         }
 

@@ -43,6 +43,17 @@ it is not able to deny service because of its own failure. A Valkey error is log
 The budget is `AUTH_RATE_LIMIT_MAX_REQUESTS` per `AUTH_RATE_LIMIT_WINDOW_SECS`,
 defaulting to **20 per 60 seconds**, shared by both halves of the handshake.
 
+**5. Behind a session, the subject is the account.** Two more policies key on the user id,
+which is known there and is not shared behind a NAT:
+
+| Policy | Budget (default) | Applies to | Over budget |
+| --- | --- | --- | --- |
+| `chat` | `CHAT_RATE_LIMIT_*`, 20 per 60 s | asking, retrying, and routing a prompt | `429` with `Retry-After`: each costs Gemini calls |
+| `refresh` | `REFRESH_RATE_LIMIT_*`, 6 per 60 s | `GET /api/repositories?refresh=1` | the list is served unforced, from stored state: a read is never refused over a flag |
+
+These are called in the route rather than mounted as a layer, because the subject comes
+from `CurrentUser`, and because `refresh` degrades instead of rejecting.
+
 ## Rationale
 
 **Why not a module.** A module owns data and enforces business rules about it. A rate

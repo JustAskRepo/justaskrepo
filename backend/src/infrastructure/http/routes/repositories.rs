@@ -10,7 +10,11 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    infrastructure::{AppContext, http::middleware::CurrentUser},
+    infrastructure::{
+        AppContext,
+        http::middleware::CurrentUser,
+        rate_limiter::{self, RateLimitDecision},
+    },
     modules::indexing::{
         BranchChoice, CheckIndexHeadsCommand, GetIndexStatusQuery, IndexRepoCommand,
         IndexStatusResponse, ListIndexStatusesQuery, SetAutoReindexCommand,
@@ -72,16 +76,19 @@ struct RepoSummary {
 ///
 /// A deliberate refresh (`?refresh=1`) also asks GitHub where each indexed
 /// branch is now, so "is anything out of date?" is answered from GitHub rather
-/// than from the last sweep (ADR-010 decision 6).
+/// than from the last sweep (ADR-010 decision 6). Deliberate refreshes are
+/// rate-limited per user; past the limit the list is served as a normal load
+/// would, rather than refused.
 async fn list_repositories(
     State(ctx): State<AppContext>,
     Query(params): Query<ListParams>,
     user: CurrentUser,
 ) -> Result<Json<Vec<RepoSummary>>, AppError> {
+    let force = params.force() && refresh_allowed(user.user_id, &ctx).await;
     match handle_refresh_user_installations(
         RefreshUserInstallationsCommand {
             user_id: user.user_id,
-            force: params.force(),
+            force,
         },
         &ctx,
     )
@@ -103,7 +110,7 @@ async fn list_repositories(
     )
     .await?;
 
-    if params.force() {
+    if force {
         let checked = handle_check_index_heads(
             CheckIndexHeadsCommand {
                 repository_ids: repositories.iter().map(|r| r.repository_id).collect(),
@@ -325,6 +332,20 @@ async fn repository_status(
             branch: job.branch,
         }),
     }))
+}
+
+async fn refresh_allowed(user_id: UserId, ctx: &AppContext) -> bool {
+    let subject = format!("refresh:user:{}", user_id.0);
+    match rate_limiter::check(&ctx.rate_limits.refresh, &subject, &ctx.valkey).await {
+        RateLimitDecision::Exceeded { retry_after_secs } => {
+            tracing::info!(
+                retry_after_secs,
+                "refresh rate-limited; serving stored state"
+            );
+            false
+        }
+        RateLimitDecision::Allowed => true,
+    }
 }
 
 /// `?refresh=1` marks a deliberate refresh and bypasses the sync throttle. Its
