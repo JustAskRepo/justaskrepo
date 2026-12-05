@@ -17,11 +17,12 @@ import AccountOrb from "@/features/session/AccountOrb";
  * redirect lands here.
  */
 export default function DashboardPage() {
-  const { repos, error, refresh } = useRepos();
+  const { repos, error, refresh, reload } = useRepos();
   const { turns, submit, decide, openConversation, contextRepoId, setContextRepoId } = useAgent({
     repos,
     reposError: error,
     refresh,
+    reload,
   });
 
   return (

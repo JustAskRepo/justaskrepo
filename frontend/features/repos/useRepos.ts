@@ -18,6 +18,8 @@ export interface ReposState {
   lastUpdated: number | null;
   /** Forces a GitHub re-read; resolves with the fresh list, or null on failure. */
   refresh: () => Promise<RepoSummary[] | null>;
+  /** Re-reads the list as Axum has it, without asking GitHub; same result as `refresh`. */
+  reload: () => Promise<RepoSummary[] | null>;
 }
 
 /**
@@ -90,5 +92,7 @@ export function useRepos(): ReposState {
     });
   }, [load]);
 
-  return { repos, error, refreshing, lastUpdated, refresh };
+  const reload = useCallback(() => load(), [load]);
+
+  return { repos, error, refreshing, lastUpdated, refresh, reload };
 }

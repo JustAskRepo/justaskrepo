@@ -34,10 +34,11 @@ export interface AgentDeps {
   repos: RepoSummary[] | null;
   reposError: Error | null;
   refresh: () => Promise<RepoSummary[] | null>;
+  reload: () => Promise<RepoSummary[] | null>;
 }
 
 /** Owns the thread and turns each prompt into an intent, then into a reply. */
-export function useAgent({ repos, reposError, refresh }: AgentDeps) {
+export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
   const [turns, dispatch] = useReducer(reducer, []);
   const [contextRepoId, setContextRepoId] = useState<string | null>(null);
   const conversation = useRef<{ id: string; repoIds: string[] } | null>(null);
@@ -258,12 +259,13 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
             }];
           }
           const results = await Promise.allSettled(targets.map((r) => startIndexing(r.repository_id)));
-          void refresh();
+          // The new jobs are Axum's own news: no need to ask GitHub.
+          void reload();
           return indexReport(targets, results);
         }
       }
     },
-    [refresh, loadConversation, openFailed, closeStreams],
+    [refresh, reload, loadConversation, openFailed, closeStreams],
   );
 
   const run = useCallback(
