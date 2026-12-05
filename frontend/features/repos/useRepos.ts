@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getRepos } from "@/lib/api-client";
+import { getRepos, isSignedOut } from "@/lib/api-client";
+import { retrying } from "@/lib/backoff";
 import { isActive } from "@/features/repos/status";
 import type { RepoSummary } from "@/types/api";
 
@@ -25,7 +26,9 @@ export interface ReposState {
  * progress lands without the user reaching for reload.
  *
  * A failed poll keeps the last good list and only sets `error`; the dashboard
- * shows a full error screen just when there is nothing to show yet.
+ * shows a full error screen just when there is nothing to show yet. A failed
+ * first load is retried with backoff until it succeeds, unless the visitor is
+ * signed out.
  */
 export function useRepos(): ReposState {
   const [repos, setRepos] = useState<RepoSummary[] | null>(null);
@@ -61,11 +64,16 @@ export function useRepos(): ReposState {
 
   useEffect(() => {
     alive.current = true;
-    void load();
+    const cancel = retrying(getRepos, {
+      onSuccess: commit,
+      onFailure: fail,
+      retryable: (err) => !isSignedOut(err),
+    });
     return () => {
       alive.current = false;
+      cancel();
     };
-  }, [load]);
+  }, [commit, fail]);
 
   const hasActive = repos?.some((repo) => isActive(repo.current_index_status)) ?? false;
 

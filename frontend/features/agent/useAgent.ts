@@ -5,6 +5,7 @@ import {
   ApiError,
   deleteConversation,
   getConversation,
+  isSignedOut,
   listConversations,
   replyStreamUrl,
   resolveIntent,
@@ -13,7 +14,7 @@ import {
 } from "@/lib/api-client";
 import { followReply, isFinal, type FollowedReply } from "@/features/chat/stream";
 import { fromWire, matchesFilter, parseIntent } from "@/features/agent/intents";
-import { failure, indexReport, plural, text } from "@/features/agent/replies";
+import { SIGNED_OUT, failure, indexReport, plural, text } from "@/features/agent/replies";
 import { nextId, reducer, toTurns } from "@/features/agent/thread";
 import type { Block, Intent } from "@/features/agent/types";
 import type { RepoSummary } from "@/types/api";
@@ -25,6 +26,9 @@ const HELP =
 
 /** How long the backend router gets before the local parser answers instead. */
 const ROUTER_DEADLINE_MS = 3500;
+
+/** What acts on the repository list, and so has to wait for it. */
+const NEEDS_REPOS: ReadonlySet<Intent["kind"]> = new Set(["list", "status", "index", "ask"]);
 
 export interface AgentDeps {
   repos: RepoSummary[] | null;
@@ -243,11 +247,14 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
 
       const { repos, reposError } = latest.current;
       let blocks: Block[] | null;
-      if (!repos) {
-        blocks = reposError ? failure(reposError) : [text("Still loading your repositories. Try again in a moment.")];
+      if (!repos && NEEDS_REPOS.has(intent.kind)) {
+        if (!reposError) blocks = [text("Still loading your repositories. Try again in a moment.")];
+        else if (isSignedOut(reposError)) blocks = SIGNED_OUT;
+        else blocks = [...failure(reposError), text("I'll keep trying. Say \"refresh\" to try again now.")];
       } else {
         try {
-          blocks = intent.kind === "ask" ? await ask(id, intent, repos) : await respond(id, intent, repos);
+          const all = repos ?? [];
+          blocks = intent.kind === "ask" ? await ask(id, intent, all) : await respond(id, intent, all);
         } catch (err) {
           blocks = failure(err);
         }

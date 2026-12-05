@@ -43,7 +43,12 @@ export default function Welcome({
       </>
     );
   } else if (!repos && friendly) {
-    body = <p className="text-muted">{friendly.body}</p>;
+    body = (
+      <>
+        <p className="text-muted">{friendly.body}</p>
+        <p className="text-xs text-faint">Trying again on its own, or say “refresh”.</p>
+      </>
+    );
   } else if (!repos) {
     body = <span className="skeleton block h-5 w-64 rounded-md" />;
   } else if (repos.length === 0) {

@@ -48,6 +48,9 @@ export class ApiError extends Error {
   }
 }
 
+/** The visitor has no session: retrying won't help, signing in will. */
+export const isSignedOut = (err: unknown) => err instanceof ApiError && err.isUnauthorized;
+
 /** The `ApiError` for a non-2xx response, with the server's body when it sent one. */
 export async function apiError(res: Response, path: string): Promise<ApiError> {
   let body: { code: string; message: string } | null = null;

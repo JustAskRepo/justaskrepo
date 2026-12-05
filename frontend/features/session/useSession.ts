@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, getMe } from "@/lib/api-client";
+import { getMe, isSignedOut } from "@/lib/api-client";
+import { retrying } from "@/lib/backoff";
 import type { Me } from "@/types/api";
 
 /**
@@ -18,9 +19,10 @@ export interface SessionState {
 }
 
 /**
- * Loads `/api/me` once in the browser. Static export means there is no server
- * to resolve the session during render, so the header mounts in `loading` and
+ * Loads `/api/me` in the browser. Static export means there is no server to
+ * resolve the session during render, so the header mounts in `loading` and
  * settles a moment later — hence the placeholder chip rather than a layout jump.
+ * `unavailable` is retried with backoff until the server answers.
  */
 export function useSession(): SessionState {
   const [state, setState] = useState<SessionState>({ status: "loading", me: null });
@@ -32,15 +34,14 @@ export function useSession(): SessionState {
 
   useEffect(() => {
     alive.current = true;
-    getMe().then(
-      (me) => settle({ status: "signedIn", me }),
-      (err: unknown) => {
-        const signedOut = err instanceof ApiError && err.isUnauthorized;
-        settle({ status: signedOut ? "signedOut" : "unavailable", me: null });
-      },
-    );
+    const cancel = retrying(getMe, {
+      onSuccess: (me) => settle({ status: "signedIn", me }),
+      onFailure: (err) => settle({ status: isSignedOut(err) ? "signedOut" : "unavailable", me: null }),
+      retryable: (err) => !isSignedOut(err),
+    });
     return () => {
       alive.current = false;
+      cancel();
     };
   }, [settle]);
 
