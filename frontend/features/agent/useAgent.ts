@@ -13,89 +13,9 @@ import {
 import { openReplyStream } from "@/features/chat/stream";
 import { describeError } from "@/lib/errors";
 import { fromWire, matchesFilter, parseIntent } from "@/features/agent/intents";
-import type { Block, Intent, Turn } from "@/features/agent/types";
-import type { ChatFrame, ConversationDetail, RepoSummary } from "@/types/api";
-
-type Action =
-  | { type: "push"; turn: Turn }
-  | { type: "replace"; turns: Turn[] }
-  | { type: "keep"; id: string }
-  | { type: "frame"; id: string; frame: ChatFrame }
-  | { type: "settle"; id: string; blocks: Block[] }
-  | { type: "decide"; id: string; index: number; state: "accepted" | "declined" };
-
-function reducer(turns: Turn[], action: Action): Turn[] {
-  switch (action.type) {
-    case "push":
-      return [...turns, action.turn];
-    case "replace":
-      return action.turns;
-    case "keep":
-      return turns.filter((t) => t.id === action.id);
-    case "frame":
-      return turns.map((t) =>
-        t.id === action.id && t.role === "agent"
-          ? { ...t, busy: false, blocks: t.blocks.map((b) => (b.type === "answer" ? applyFrame(b, action.frame) : b)) }
-          : t,
-      );
-    case "settle":
-      return turns.map((t) =>
-        t.id === action.id && t.role === "agent" ? { ...t, blocks: action.blocks, busy: false } : t,
-      );
-    case "decide":
-      return turns.map((t) =>
-        t.id === action.id && t.role === "agent"
-          ? {
-              ...t,
-              blocks: t.blocks.map((b, i) =>
-                i === action.index && b.type === "confirm" ? { ...b, state: action.state } : b,
-              ),
-            }
-          : t,
-      );
-  }
-}
-
-type AnswerBlock = Extract<Block, { type: "answer" }>;
-
-/** Folds one stream frame into the answer it belongs to. */
-function applyFrame(answer: AnswerBlock, frame: ChatFrame): AnswerBlock {
-  switch (frame.type) {
-    case "sources":
-      return { ...answer, citations: frame.citations };
-    case "token":
-      return { ...answer, state: "streaming", text: answer.text + frame.delta };
-    case "done":
-      return { ...answer, state: "done" };
-    case "error":
-      return { ...answer, state: "failed", error: frame.message };
-  }
-}
-
-/** A stored conversation as thread turns, so it reads like it was just asked. */
-function toTurns(conversation: ConversationDetail): Turn[] {
-  const single = conversation.repositories.length === 1 ? conversation.repositories[0].repository_id : null;
-  return conversation.messages.map((m): Turn =>
-    m.role === "user"
-      ? { id: nextId(), role: "user", text: m.content, repoId: single }
-      : {
-          id: nextId(),
-          role: "agent",
-          busy: false,
-          blocks: [
-            {
-              type: "answer",
-              text: m.content,
-              citations: m.citations,
-              state: m.status === "complete" ? "done" : m.status === "failed" ? "failed" : "streaming",
-              error:
-                m.error ??
-                (m.status === "pending" || m.status === "streaming" ? "Still being written. Open it again in a moment." : undefined),
-            },
-          ],
-        },
-  );
-}
+import { nextId, reducer, toTurns } from "@/features/agent/thread";
+import type { Block, Intent } from "@/features/agent/types";
+import type { RepoSummary } from "@/types/api";
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
@@ -104,9 +24,6 @@ const HELP =
 
 /** How long the backend router gets before the local parser answers instead. */
 const ROUTER_DEADLINE_MS = 3500;
-
-/** Unique across hot reloads and reopened conversations, unlike a counter. */
-const nextId = () => crypto.randomUUID();
 
 const text = (t: string): Block => ({ type: "text", text: t });
 const plural = (n: number, word: string) =>

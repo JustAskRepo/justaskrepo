@@ -71,5 +71,6 @@ if touches frontend/; then
     [[ -d node_modules ]] || fail "frontend/node_modules missing — run 'npm ci' in frontend/"
     run "eslint"    npm run --silent lint
     run "typecheck" npm run --silent typecheck
+    run "vitest"    npm run --silent test
     cd "$root"
 fi

@@ -11,6 +11,7 @@
 ```text
 frontend/
   next.config.ts                     # output:'export', images.unoptimized, trailingSlash
+  vitest.config.mts                  # `npm test`: unit tests for pure logic, as *.test.ts beside the code
   app/
     layout.tsx                       # root layout (static)
     page.tsx                         # marketing landing ("/") — static
@@ -18,7 +19,7 @@ frontend/
     dashboard/page.tsx               # "use client": the app — one conversation (Axum's post-login redirect)
   components/                        # dumb, reusable presentational components (markdown.tsx renders answers)
   features/                          # feature-scoped UI + logic
-    agent/                           # thread, prompt bar, reply blocks, intent → action
+    agent/                           # thread, prompt bar, reply blocks, intent → action (thread.ts: the pure reducer)
     repos/{useRepos.ts,status.ts,RepoStatusBadge.tsx}
     chat/stream.ts                   # reads one answer off its SSE stream (EventSource)
   lib/                               # client-only helpers
