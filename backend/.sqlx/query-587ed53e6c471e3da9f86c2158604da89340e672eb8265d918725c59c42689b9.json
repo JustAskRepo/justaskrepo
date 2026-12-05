@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        UPDATE index_jobs\n        SET status = 'running', stage = 'cloning', attempts = attempts + 1,\n            started_at = now(), heartbeat_at = now()\n        WHERE id = (\n            SELECT id FROM index_jobs\n            WHERE status = 'queued'\n            ORDER BY created_at\n            FOR UPDATE SKIP LOCKED\n            LIMIT 1\n        )\n        RETURNING id, repository_id, installation_id, full_name, git_ref, status, stage\n        ",
+  "query": "\n        UPDATE index_jobs\n        SET status = 'running', stage = 'cloning', attempts = attempts + 1,\n            started_at = now(), heartbeat_at = now()\n        WHERE id = (\n            SELECT id FROM index_jobs\n            WHERE status = 'queued'\n            ORDER BY created_at\n            FOR UPDATE SKIP LOCKED\n            LIMIT 1\n        )\n        RETURNING id, repository_id, installation_id, full_name, git_ref, status, stage, attempts,\n            commit_sha\n        ",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,28 @@
             "name": "stage"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "index_jobs",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "commit_sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "index_jobs",
+            "name": "commit_sha"
+          }
+        }
       }
     ],
     "parameters": {
@@ -91,8 +113,10 @@
       false,
       false,
       false,
+      true,
+      false,
       true
     ]
   },
-  "hash": "bd249c9075455c21b4216d7121e12cc5021f0339810ffc5283a0bb1d2575af09"
+  "hash": "587ed53e6c471e3da9f86c2158604da89340e672eb8265d918725c59c42689b9"
 }

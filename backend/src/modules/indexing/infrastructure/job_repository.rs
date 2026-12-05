@@ -25,6 +25,29 @@ pub(in crate::modules::indexing) struct JobRecord {
     pub(in crate::modules::indexing) git_ref: String,
     pub(in crate::modules::indexing) status: JobStatus,
     pub(in crate::modules::indexing) stage: Option<JobStage>,
+    /// Claims so far, this one included.
+    pub(in crate::modules::indexing) attempt: i32,
+    /// Set once the first attempt resolves the ref; every retry indexes it.
+    pub(in crate::modules::indexing) commit_sha: Option<String>,
+}
+
+impl JobRecord {
+    pub(in crate::modules::indexing) fn lease(&self) -> Lease {
+        Lease {
+            job_id: self.id,
+            attempt: self.attempt,
+        }
+    }
+}
+
+/// The fencing token for one attempt at a job. Every write a worker makes is
+/// conditional on the job still running under this attempt, in the same
+/// statement, so a worker that lost the job — to stale-job recovery or to an
+/// uninstall — cannot touch the attempt that replaced it.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::modules::indexing) struct Lease {
+    pub(in crate::modules::indexing) job_id: IndexJobId,
+    pub(in crate::modules::indexing) attempt: i32,
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +66,8 @@ struct JobRow {
     git_ref: String,
     status: String,
     stage: Option<String>,
+    attempts: i32,
+    commit_sha: Option<String>,
 }
 
 impl TryFrom<JobRow> for JobRecord {
@@ -60,6 +85,8 @@ impl TryFrom<JobRow> for JobRecord {
             git_ref: row.git_ref,
             status,
             stage: row.stage.as_deref().and_then(JobStage::parse),
+            attempt: row.attempts,
+            commit_sha: row.commit_sha,
         })
     }
 }
@@ -100,7 +127,8 @@ pub(in crate::modules::indexing) async fn active_job(
     sqlx::query_as!(
         JobRow,
         r#"
-        SELECT id, repository_id, installation_id, full_name, git_ref, status, stage
+        SELECT id, repository_id, installation_id, full_name, git_ref, status, stage, attempts,
+            commit_sha
         FROM index_jobs
         WHERE repository_id = $1 AND status IN ('queued', 'running')
         "#,
@@ -123,7 +151,8 @@ pub(in crate::modules::indexing) async fn latest_jobs(
         JobRow,
         r#"
         SELECT DISTINCT ON (repository_id)
-            id, repository_id, installation_id, full_name, git_ref, status, stage
+            id, repository_id, installation_id, full_name, git_ref, status, stage, attempts,
+            commit_sha
         FROM index_jobs
         WHERE repository_id = ANY($1)
         ORDER BY repository_id, created_at DESC
@@ -196,7 +225,8 @@ pub(in crate::modules::indexing) async fn recover_stale(
 
 /// Claims the oldest queued job and marks it running in one statement. `SKIP
 /// LOCKED` lets concurrent workers pass over a row another is claiming instead
-/// of waiting on it (ADR-010 decision 1).
+/// of waiting on it (ADR-010 decision 1). The incremented `attempts` is the
+/// claim's fencing token.
 pub(in crate::modules::indexing) async fn claim_next(
     db: &PgPool,
 ) -> Result<Option<JobRecord>, AppError> {
@@ -213,7 +243,8 @@ pub(in crate::modules::indexing) async fn claim_next(
             FOR UPDATE SKIP LOCKED
             LIMIT 1
         )
-        RETURNING id, repository_id, installation_id, full_name, git_ref, status, stage
+        RETURNING id, repository_id, installation_id, full_name, git_ref, status, stage, attempts,
+            commit_sha
         "#
     )
     .fetch_optional(db)
@@ -223,32 +254,43 @@ pub(in crate::modules::indexing) async fn claim_next(
     .transpose()
 }
 
+// Every write below returns whether it applied: `false` means the lease is
+// gone and the caller must stop without writing anything else.
+
 /// Moves a running job to its next stage. Doubles as a heartbeat.
 pub(in crate::modules::indexing) async fn set_stage(
-    job_id: IndexJobId,
+    lease: Lease,
     stage: JobStage,
     db: &PgPool,
-) -> Result<(), AppError> {
-    sqlx::query!(
-        "UPDATE index_jobs SET stage = $2, heartbeat_at = now() WHERE id = $1 AND status = 'running'",
-        job_id.0,
+) -> Result<bool, AppError> {
+    let result = sqlx::query!(
+        r#"
+        UPDATE index_jobs SET stage = $3, heartbeat_at = now()
+        WHERE id = $1 AND attempts = $2 AND status = 'running'
+        "#,
+        lease.job_id.0,
+        lease.attempt,
         stage.as_str()
     )
     .execute(db)
     .await
     .map_err(AppError::internal)?;
-    Ok(())
+    Ok(result.rows_affected() == 1)
 }
 
-/// Records liveness, and reports whether the job is still ours to finish. A
-/// job an uninstall cancelled mid-run reads `false` here and stops.
+/// Records liveness, and reports whether the job is still this attempt's to
+/// finish.
 pub(in crate::modules::indexing) async fn heartbeat(
-    job_id: IndexJobId,
+    lease: Lease,
     db: &PgPool,
 ) -> Result<bool, AppError> {
     let result = sqlx::query!(
-        "UPDATE index_jobs SET heartbeat_at = now() WHERE id = $1 AND status = 'running'",
-        job_id.0
+        r#"
+        UPDATE index_jobs SET heartbeat_at = now()
+        WHERE id = $1 AND attempts = $2 AND status = 'running'
+        "#,
+        lease.job_id.0,
+        lease.attempt
     )
     .execute(db)
     .await
@@ -257,24 +299,28 @@ pub(in crate::modules::indexing) async fn heartbeat(
 }
 
 pub(in crate::modules::indexing) async fn set_commit(
-    job_id: IndexJobId,
+    lease: Lease,
     commit_sha: &str,
     db: &PgPool,
-) -> Result<(), AppError> {
-    sqlx::query!(
-        "UPDATE index_jobs SET commit_sha = $2, heartbeat_at = now() WHERE id = $1",
-        job_id.0,
+) -> Result<bool, AppError> {
+    let result = sqlx::query!(
+        r#"
+        UPDATE index_jobs SET commit_sha = $3, heartbeat_at = now()
+        WHERE id = $1 AND attempts = $2 AND status = 'running'
+        "#,
+        lease.job_id.0,
+        lease.attempt,
         commit_sha
     )
     .execute(db)
     .await
     .map_err(AppError::internal)?;
-    Ok(())
+    Ok(result.rows_affected() == 1)
 }
 
 /// Makes this job's generation the live index and marks it succeeded, in one
-/// transaction. Returns `false` without changing anything when the job is no
-/// longer running — cancelled by an uninstall while it worked.
+/// transaction. Returns `false` without changing anything when the lease is
+/// gone.
 pub(in crate::modules::indexing) async fn complete(
     job: &JobRecord,
     commit_sha: &str,
@@ -287,10 +333,11 @@ pub(in crate::modules::indexing) async fn complete(
     let finished = sqlx::query!(
         r#"
         UPDATE index_jobs
-        SET status = 'succeeded', stage = NULL, chunk_count = $2, finished_at = now()
-        WHERE id = $1 AND status = 'running'
+        SET status = 'succeeded', stage = NULL, chunk_count = $3, finished_at = now()
+        WHERE id = $1 AND attempts = $2 AND status = 'running'
         "#,
         job.id.0,
+        job.attempt,
         chunk_count
     )
     .execute(&mut *tx)
@@ -331,23 +378,35 @@ pub(in crate::modules::indexing) async fn complete(
 }
 
 pub(in crate::modules::indexing) async fn fail(
-    job_id: IndexJobId,
+    lease: Lease,
     reason: FailureReason,
     db: &PgPool,
-) -> Result<(), AppError> {
-    sqlx::query!(
+) -> Result<bool, AppError> {
+    let result = sqlx::query!(
         r#"
         UPDATE index_jobs
-        SET status = 'failed', stage = NULL, error = $2, finished_at = now()
-        WHERE id = $1 AND status = 'running'
+        SET status = 'failed', stage = NULL, error = $3, finished_at = now()
+        WHERE id = $1 AND attempts = $2 AND status = 'running'
         "#,
-        job_id.0,
+        lease.job_id.0,
+        lease.attempt,
         reason.to_string()
     )
     .execute(db)
     .await
     .map_err(AppError::internal)?;
-    Ok(())
+    Ok(result.rows_affected() == 1)
+}
+
+pub(in crate::modules::indexing) async fn status(
+    job_id: IndexJobId,
+    db: &PgPool,
+) -> Result<Option<JobStatus>, AppError> {
+    let raw = sqlx::query_scalar!("SELECT status FROM index_jobs WHERE id = $1", job_id.0)
+        .fetch_optional(db)
+        .await
+        .map_err(AppError::internal)?;
+    Ok(raw.as_deref().and_then(JobStatus::parse))
 }
 
 /// Drops the live index of every repository read through an installation and
@@ -524,4 +583,110 @@ pub(in crate::modules::indexing) async fn record_head(
     .await
     .map_err(AppError::internal)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::test_db;
+
+    fn unique() -> i64 {
+        i64::try_from(Uuid::new_v4().as_u128() as u64 >> 2).unwrap_or(i64::MAX)
+    }
+
+    fn sha(c: char) -> String {
+        c.to_string().repeat(40)
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn a_lost_attempt_cannot_write_once_recovery_hands_the_job_on() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        // `claim_next` takes the oldest queued job anywhere, so this test owns
+        // the test database's queue while it runs.
+        sqlx::query(
+            "UPDATE index_jobs SET status = 'cancelled', stage = NULL, finished_at = now()
+             WHERE status IN ('queued', 'running')",
+        )
+        .execute(&db)
+        .await
+        .map_err(AppError::internal)?;
+
+        let repository_id = RepositoryId(unique());
+        let new_job = NewJob {
+            repository_id,
+            installation_id: InstallationId(unique()),
+            full_name: RepoFullName("tester/app".to_owned()),
+            git_ref: "HEAD".to_owned(),
+            requested_by: None,
+        };
+        let Some(job_id) = insert_queued(&new_job, &db).await? else {
+            panic!("the job was not queued");
+        };
+        let Some(first) = claim_next(&db).await? else {
+            panic!("the job was not claimed");
+        };
+        assert_eq!((first.id, first.attempt), (job_id, 1));
+        assert!(set_commit(first.lease(), &sha('a'), &db).await?);
+
+        // The first worker goes quiet past `stale_after`; a second claims it.
+        sqlx::query("UPDATE index_jobs SET heartbeat_at = now() - interval '1 hour' WHERE id = $1")
+            .bind(job_id.0)
+            .execute(&db)
+            .await
+            .map_err(AppError::internal)?;
+        assert_eq!(recover_stale(600.0, &db).await?, 1);
+        let Some(second) = claim_next(&db).await? else {
+            panic!("the recovered job was not claimed again");
+        };
+        assert_eq!((second.id, second.attempt), (job_id, 2));
+        assert_eq!(
+            second.commit_sha,
+            Some(sha('a')),
+            "a retry keeps its commit"
+        );
+
+        assert!(!heartbeat(first.lease(), &db).await?);
+        assert!(!set_stage(first.lease(), JobStage::Embedding, &db).await?);
+        assert!(!set_commit(first.lease(), &sha('b'), &db).await?);
+        assert!(!fail(first.lease(), FailureReason::Internal, &db).await?);
+        assert!(!complete(&first, &sha('a'), 1, &db).await?);
+
+        assert!(heartbeat(second.lease(), &db).await?);
+        assert!(complete(&second, &sha('a'), 1, &db).await?);
+        assert_eq!(status(job_id, &db).await?, Some(JobStatus::Succeeded));
+        assert_eq!(
+            current_generations(&[repository_id.0], &db).await?,
+            vec![(repository_id, job_id)]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn an_uninstall_fences_out_the_running_attempt() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let installation_id = InstallationId(unique());
+        let job_id = IndexJobId(Uuid::new_v4());
+        sqlx::query(
+            "INSERT INTO index_jobs
+                 (id, repository_id, installation_id, full_name, git_ref, status, stage,
+                  attempts, started_at, heartbeat_at)
+             VALUES ($1, $2, $3, 'tester/app', 'HEAD', 'running', 'embedding', 1, now(), now())",
+        )
+        .bind(job_id.0)
+        .bind(unique())
+        .bind(installation_id.0)
+        .execute(&db)
+        .await
+        .map_err(AppError::internal)?;
+        let lease = Lease { job_id, attempt: 1 };
+
+        assert!(heartbeat(lease, &db).await?);
+        purge_installation(installation_id, &db).await?;
+
+        assert!(!heartbeat(lease, &db).await?);
+        assert_eq!(status(job_id, &db).await?, Some(JobStatus::Cancelled));
+        Ok(())
+    }
 }

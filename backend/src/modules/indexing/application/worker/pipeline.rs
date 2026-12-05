@@ -17,13 +17,16 @@ use crate::modules::indexing::infrastructure::job_repository::{self, JobRecord};
 use crate::modules::indexing::infrastructure::vector_store::{self, Generation};
 use crate::modules::indexing::infrastructure::{code_chunker, github_source, progress_store};
 
+use super::keep_alive::KeepAlive;
+
 pub(super) enum Outcome {
     Completed {
         commit_sha: String,
         chunks: usize,
     },
-    /// The job stopped being ours mid-run — an uninstall cancelled it.
-    Cancelled,
+    /// This attempt lost its lease mid-run: an uninstall cancelled the job, or
+    /// recovery gave it to a newer attempt. Nothing it wrote is live.
+    Lost,
 }
 
 /// Progress at the end of each stage before embedding, which is the long one
@@ -42,6 +45,8 @@ fn because(reason: FailureReason) -> impl FnOnce(AppError) -> FailureReason {
 pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, FailureReason> {
     let indexing = &ctx.indexing;
     let db = &ctx.db;
+    let lease = job.lease();
+    let _renewing = KeepAlive::start(lease, db.clone(), indexing.stale_after / 3);
 
     // ── cloning ─────────────────────────────────────────────────────────────
     let token = handle_get_installation_token(
@@ -54,13 +59,24 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
     .map_err(because(FailureReason::SourceUnavailable))?
     .token;
 
-    let commit_sha =
-        github_source::resolve_commit(&job.full_name, &job.git_ref, &token, &indexing.http)
-            .await
-            .map_err(because(FailureReason::SourceUnavailable))?;
-    job_repository::set_commit(job.id, &commit_sha, db)
-        .await
-        .map_err(because(FailureReason::Internal))?;
+    // A retry indexes the commit the first attempt chose, so anything a lost
+    // attempt still writes lands on the same point ids with the same content.
+    let commit_sha = match &job.commit_sha {
+        Some(sha) => sha.clone(),
+        None => {
+            let sha =
+                github_source::resolve_commit(&job.full_name, &job.git_ref, &token, &indexing.http)
+                    .await
+                    .map_err(because(FailureReason::SourceUnavailable))?;
+            if !job_repository::set_commit(lease, &sha, db)
+                .await
+                .map_err(because(FailureReason::Internal))?
+            {
+                return Ok(Outcome::Lost);
+            }
+            sha
+        }
+    };
 
     let files = github_source::fetch_files(
         &job.full_name,
@@ -77,7 +93,9 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
     progress_store::put(job.id, FETCHED_PCT, &ctx.valkey).await;
 
     // ── chunking ────────────────────────────────────────────────────────────
-    advance(job, JobStage::Chunking, ctx).await?;
+    if !advance(job, JobStage::Chunking, ctx).await? {
+        return Ok(Outcome::Lost);
+    }
     let chunks: Vec<Chunk> = tokio::task::spawn_blocking(move || {
         files.iter().flat_map(code_chunker::chunk_file).collect()
     })
@@ -98,7 +116,9 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
     progress_store::put(job.id, CHUNKED_PCT, &ctx.valkey).await;
 
     // ── embedding (stored batch by batch) ───────────────────────────────────
-    advance(job, JobStage::Embedding, ctx).await?;
+    if !advance(job, JobStage::Embedding, ctx).await? {
+        return Ok(Outcome::Lost);
+    }
     vector_store::ensure_collection(
         &indexing.qdrant,
         &indexing.collection,
@@ -106,6 +126,11 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
     )
     .await
     .map_err(because(FailureReason::StorageUnavailable))?;
+    // A retry starts from an empty generation: chunks an earlier attempt wrote
+    // that this one would not (a file since skipped) must not go live with it.
+    vector_store::delete_generation(&indexing.qdrant, &indexing.collection, job.id)
+        .await
+        .map_err(because(FailureReason::StorageUnavailable))?;
 
     let embedder = Embedder {
         http: &indexing.http,
@@ -122,11 +147,11 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
 
     let batches = chunks.len().div_ceil(MAX_BATCH);
     for (done, batch) in chunks.chunks(MAX_BATCH).enumerate() {
-        if !job_repository::heartbeat(job.id, db)
+        if !job_repository::heartbeat(lease, db)
             .await
             .map_err(because(FailureReason::Internal))?
         {
-            return Ok(Outcome::Cancelled);
+            return Ok(Outcome::Lost);
         }
 
         let inputs: Vec<String> = batch.iter().map(Chunk::embedding_input).collect();
@@ -148,12 +173,14 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
     }
 
     // ── storing: make the new generation live ───────────────────────────────
-    advance(job, JobStage::Storing, ctx).await?;
+    if !advance(job, JobStage::Storing, ctx).await? {
+        return Ok(Outcome::Lost);
+    }
     let live = job_repository::complete(job, &commit_sha, chunks.len(), db)
         .await
         .map_err(because(FailureReason::Internal))?;
     if !live {
-        return Ok(Outcome::Cancelled);
+        return Ok(Outcome::Lost);
     }
 
     if let Err(error) = vector_store::delete_other_generations(
@@ -176,8 +203,13 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
     })
 }
 
-async fn advance(job: &JobRecord, stage: JobStage, ctx: &AppContext) -> Result<(), FailureReason> {
-    job_repository::set_stage(job.id, stage, &ctx.db)
+/// `false` when the lease is gone.
+async fn advance(
+    job: &JobRecord,
+    stage: JobStage,
+    ctx: &AppContext,
+) -> Result<bool, FailureReason> {
+    job_repository::set_stage(job.lease(), stage, &ctx.db)
         .await
         .map_err(because(FailureReason::Internal))
 }

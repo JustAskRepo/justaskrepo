@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT DISTINCT ON (repository_id)\n            id, repository_id, installation_id, full_name, git_ref, status, stage\n        FROM index_jobs\n        WHERE repository_id = ANY($1)\n        ORDER BY repository_id, created_at DESC\n        ",
+  "query": "\n        SELECT DISTINCT ON (repository_id)\n            id, repository_id, installation_id, full_name, git_ref, status, stage, attempts,\n            commit_sha\n        FROM index_jobs\n        WHERE repository_id = ANY($1)\n        ORDER BY repository_id, created_at DESC\n        ",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,28 @@
             "name": "stage"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "index_jobs",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "commit_sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "index_jobs",
+            "name": "commit_sha"
+          }
+        }
       }
     ],
     "parameters": {
@@ -93,8 +115,10 @@
       false,
       false,
       false,
+      true,
+      false,
       true
     ]
   },
-  "hash": "43ac59359399028827ddc9213f5592a2f016a80b71d35c85abf91a548b0af2bb"
+  "hash": "d4ee80107e26c808122bd9a53d6626869d23f084ae342fd393ca103da41091fd"
 }

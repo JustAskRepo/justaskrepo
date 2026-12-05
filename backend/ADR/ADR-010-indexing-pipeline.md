@@ -56,6 +56,22 @@ listeners. Each polls for work every few seconds when idle. A job whose heartbea
 than the stale threshold is returned to `queued` (up to three attempts), which is how a
 crash mid-job recovers.
 
+That makes a claim a lease, and every lease is fenced. The `attempts` value a claim
+increments is its fencing token: each write a worker makes (stage, heartbeat, commit,
+completion, failure) also requires `status = 'running' AND attempts = <its attempt>`, in
+the same statement. A worker that went quiet and lost its job to a newer attempt can
+therefore no longer change it, and it stops without touching the generation. Only a job
+that was cancelled or given up on has its vectors discarded.
+
+- **Heartbeat:** renewed in the background for the whole run, because the download and
+  chunking stages have no batch loop to check in from.
+- **Retries:** a retry indexes the commit the first attempt resolved. Each attempt deletes
+  its job's generation before writing.
+- **Point ids:** UUIDv5 over the job, the path and the line span.
+
+Together, these mean anything a lost attempt still writes overwrites the same points with
+the same content rather than adding to them.
+
 **6. Staleness is the indexed commit compared with the branch head, which is tracked
 three ways.**
 
@@ -114,6 +130,18 @@ extraction path in §10 already names `indexing` as the first module to move out
 does, these tasks become a separate process reading the same table — the queue needs no
 redesign, which is the other half of the argument for decision 1.
 
+**Fenced leases (5)** because a heartbeat timeout cannot tell a crashed worker from a slow
+one. Without a fence, the slow worker carries on beside its replacement. Both write into one
+generation, and whichever stops first deletes the other's points as it cleans up. The
+standard answer is a fencing token that the storage itself checks, not the worker:
+
+- **Postgres** checks it in each write's `WHERE` clause.
+- **Qdrant** cannot check a token, so its writes are made idempotent instead: deterministic
+  ids and a pinned commit.
+
+Background renewal is safe because every request the indexing client makes has a timeout,
+so a job that keeps renewing is one that is still working.
+
 **Three head sources (6)** because each one covers a gap in the others. Webhooks are
 immediate but cannot reach a developer's machine, and a delivery can be lost. The sweep
 needs no webhook and bounds how out of date the head can be, at one API call per
@@ -128,6 +156,10 @@ every commit.
   my index" on its own.
 - **Positive:** Re-indexing never makes a repository temporarily unanswerable.
 - **Positive:** No `git` binary in the image and no token in a URL.
+- **Positive:** A job re-queued after a stall can be neither duplicated nor wiped by the
+  attempt it replaced.
+- **Negative:** A retry indexes the commit chosen when the job first ran, which may be
+  behind the branch by then. Head tracking reports the result as stale.
 - **Negative:** Polling adds up to one poll interval of latency between enqueue and start.
 - **Negative:** Old generations whose cleanup fails leave orphaned points in Qdrant. They
   are invisible to retrieval (it filters on the current generation) but still cost storage.

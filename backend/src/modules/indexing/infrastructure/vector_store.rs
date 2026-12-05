@@ -62,6 +62,22 @@ pub(in crate::modules::indexing) async fn ensure_collection(
     Ok(())
 }
 
+/// Namespaces this crate's point ids. Any fixed UUID would do; it must never
+/// change, or re-runs would stop matching the points they meant to replace.
+const POINT_NAMESPACE: Uuid = Uuid::from_u128(0x0744_4c32_9299_4629_9a65_c8f8_e0fe_8a9b);
+
+/// A chunk's point id within its generation. Deterministic, so a write that
+/// repeats — a retried batch, or a straggler from an attempt that lost its
+/// lease — replaces the point instead of adding a duplicate. Spans within a
+/// file never overlap, so path and lines identify a chunk.
+fn point_id(job_id: IndexJobId, chunk: &Chunk) -> Uuid {
+    let name = format!(
+        "{job_id}:{}:{}:{}",
+        chunk.path, chunk.start_line, chunk.end_line
+    );
+    Uuid::new_v5(&POINT_NAMESPACE, name.as_bytes())
+}
+
 pub(in crate::modules::indexing) struct Generation {
     pub(in crate::modules::indexing) job_id: IndexJobId,
     pub(in crate::modules::indexing) repository_id: RepositoryId,
@@ -93,7 +109,7 @@ pub(in crate::modules::indexing) async fn upsert(
             });
             let payload = Payload::try_from(payload).map_err(AppError::internal)?;
             Ok(PointStruct::new(
-                Uuid::new_v4().to_string(),
+                point_id(generation.job_id, chunk).to_string(),
                 vector,
                 payload,
             ))
@@ -220,4 +236,40 @@ async fn delete(qdrant: &Qdrant, collection: &str, filter: Filter) -> Result<(),
         .await
         .map_err(unavailable)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk(path: &str, start_line: usize, end_line: usize) -> Chunk {
+        Chunk {
+            path: path.to_owned(),
+            language: "rust",
+            start_line,
+            end_line,
+            text: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_chunk_gets_the_same_point_id_every_time_it_is_written() {
+        let job = IndexJobId(Uuid::new_v4());
+        assert_eq!(
+            point_id(job, &chunk("src/a.rs", 1, 9)),
+            point_id(job, &chunk("src/a.rs", 1, 9))
+        );
+    }
+
+    #[test]
+    fn point_ids_differ_by_generation_path_and_span() {
+        let job = IndexJobId(Uuid::new_v4());
+        let id = point_id(job, &chunk("src/a.rs", 1, 9));
+        assert_ne!(
+            id,
+            point_id(IndexJobId(Uuid::new_v4()), &chunk("src/a.rs", 1, 9))
+        );
+        assert_ne!(id, point_id(job, &chunk("src/b.rs", 1, 9)));
+        assert_ne!(id, point_id(job, &chunk("src/a.rs", 1, 10)));
+    }
 }

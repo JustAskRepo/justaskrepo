@@ -13,5 +13,7 @@ pub mod db;
 pub mod event_bus;
 pub mod http;
 pub mod rate_limiter;
+#[cfg(test)]
+pub(crate) mod test_db;
 pub mod valkey;
 pub use context::AppContext;

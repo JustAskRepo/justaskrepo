@@ -2,6 +2,7 @@
 // outcome, announce it. A fixed number of loops per process, each running one
 // job at a time.
 
+mod keep_alive;
 mod pipeline;
 
 use chrono::Utc;
@@ -11,6 +12,7 @@ use tracing::Instrument;
 use crate::{infrastructure::AppContext, shared_kernel::error::AppError};
 
 use crate::modules::indexing::domain::events::{IndexingFailedEvent, RepoIndexedEvent};
+use crate::modules::indexing::domain::job::JobStatus;
 use crate::modules::indexing::infrastructure::job_repository::{self, JobRecord};
 use crate::modules::indexing::infrastructure::vector_store;
 
@@ -78,20 +80,33 @@ async fn process(job: JobRecord, ctx: &AppContext) {
                 ))
                 .await;
         }
-        Ok(Outcome::Cancelled) => {
-            tracing::info!("job was cancelled while running; discarding its vectors");
-            discard(&job, ctx).await;
-        }
-        Err(reason) => {
-            tracing::warn!(%reason, "index job failed");
-            if let Err(error) = job_repository::fail(job.id, reason, &ctx.db).await {
-                tracing::error!(%error, "could not record the job failure");
+        Ok(Outcome::Lost) => settle_lost(&job, ctx).await,
+        Err(reason) => match job_repository::fail(job.lease(), reason, &ctx.db).await {
+            Ok(true) => {
+                tracing::warn!(%reason, "index job failed");
+                discard(&job, ctx).await;
+                ctx.events
+                    .publish(IndexingFailedEvent::new(job.repository_id, Utc::now()))
+                    .await;
             }
-            discard(&job, ctx).await;
-            ctx.events
-                .publish(IndexingFailedEvent::new(job.repository_id, Utc::now()))
-                .await;
+            Ok(false) => settle_lost(&job, ctx).await,
+            // Still running as far as the database knows; recovery re-queues
+            // or fails it, and the next attempt clears the generation.
+            Err(error) => tracing::error!(%error, %reason, "could not record the job failure"),
+        },
+    }
+}
+
+/// The job is no longer this attempt's. Its vectors are discarded only when no
+/// attempt will finish it; a newer attempt is writing to the same generation.
+async fn settle_lost(job: &JobRecord, ctx: &AppContext) {
+    match job_repository::status(job.id, &ctx.db).await {
+        Ok(Some(JobStatus::Cancelled | JobStatus::Failed)) => {
+            tracing::info!("job was stopped while running; discarding its vectors");
+            discard(job, ctx).await;
         }
+        Ok(_) => tracing::warn!("a newer attempt took over this job; leaving its vectors"),
+        Err(error) => tracing::warn!(%error, "could not read the status of a lost job"),
     }
 }
 
