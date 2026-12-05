@@ -268,25 +268,26 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
       const id = nextId();
       dispatch({ type: "push", turn: { id, role: "agent", blocks: [], busy: true } });
 
+      // Whatever goes wrong, the turn settles: a turn left busy reads as
+      // "thinking" forever.
       void (async () => {
-        const openId = conversation.current?.id ?? null;
-        const local = () => parseIntent(prompt, latest.current.repos ?? [], contextRepoId, openId);
-        let intent = local();
-        if (intent.kind !== "help") {
-          try {
-            intent = fromWire(
-              await resolveIntent(
-                { prompt, focusedRepositoryId: contextRepoId, conversationId: openId },
-                ROUTER_DEADLINE_MS,
-              ),
-            );
-          } catch {
-            intent = local();
+        try {
+          const openId = conversation.current?.id ?? null;
+          const local = () => parseIntent(prompt, latest.current.repos ?? [], contextRepoId, openId);
+          let intent = local();
+          if (intent.kind !== "help") {
+            const routed = await resolveIntent(
+              { prompt, focusedRepositoryId: contextRepoId, conversationId: openId },
+              ROUTER_DEADLINE_MS,
+            ).then(fromWire, () => null);
+            intent = routed ?? local();
           }
+          const focus = "repoIds" in intent && intent.repoIds.length === 1 ? intent.repoIds[0] : null;
+          if (focus) setContextRepoId(focus);
+          await run(intent, id);
+        } catch (err) {
+          dispatch({ type: "settle", id, blocks: [{ type: "error", error: describeError(err) }] });
         }
-        const focus = "repoIds" in intent && intent.repoIds.length === 1 ? intent.repoIds[0] : null;
-        if (focus) setContextRepoId(focus);
-        await run(intent, id);
       })();
     },
     [contextRepoId, run],

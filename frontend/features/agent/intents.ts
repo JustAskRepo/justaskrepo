@@ -8,8 +8,11 @@ import type { Intent, RepoFilter } from "@/features/agent/types";
  * `help` instantly.
  */
 
-/** The router's answer in the shape the agent acts on. */
-export function fromWire(wire: WireIntent): Intent {
+/**
+ * The router's answer in the shape the agent acts on. `null` for a kind this
+ * build does not know, so a newer backend falls back to local parsing.
+ */
+export function fromWire(wire: WireIntent): Intent | null {
   switch (wire.kind) {
     case "list":
       return { kind: "list", filter: wire.filter };
@@ -31,6 +34,8 @@ export function fromWire(wire: WireIntent): Intent {
     case "refresh":
     case "history":
       return { kind: wire.kind };
+    default:
+      return null;
   }
 }
 

@@ -40,6 +40,10 @@ describe("fromWire", () => {
   ])("maps %j", (wire, intent) => {
     expect(fromWire(wire)).toEqual(intent);
   });
+
+  it("returns null for a kind it does not know", () => {
+    expect(fromWire({ kind: "set_auto_reindex" } as unknown as WireIntent)).toBeNull();
+  });
 });
 
 describe("parseIntent", () => {
