@@ -13,7 +13,7 @@ use tokio::task::JoinHandle;
 
 use crate::modules::indexing::application::commands::{
     check_index_heads, index_repo, purge_installation_index, purge_repository_index,
-    record_branch_head,
+    record_branch_head, set_auto_reindex,
 };
 use crate::modules::indexing::application::events::{
     on_installation_removed, on_installation_repo_removed, on_repo_installed,
@@ -115,6 +115,33 @@ pub async fn handle_index_repo(
     ctx: &AppContext,
 ) -> Result<IndexRepoResponse, AppError> {
     index_repo::run(cmd, &ctx.db).await
+}
+
+// handle_set_auto_reindex───────────────────────────────────────────────────
+/// Sets whether a repository's live index re-indexes itself when its branch
+/// moves: once the branch has been quiet for a while, or has been ahead for
+/// too long (ADR-010 decision 6). Off is the default.
+///
+/// **It performs no authorization**, like `IndexRepoCommand`. Turning it on
+/// for a repository with no live index is a `Conflict`; there is nothing yet
+/// to keep current. Turning it off is always success.
+#[derive(Debug)]
+pub struct SetAutoReindexCommand {
+    pub repository_id: RepositoryId,
+    pub enabled: bool,
+}
+
+#[derive(Debug)]
+pub struct SetAutoReindexResponse {
+    pub auto_reindex: bool,
+}
+
+#[tracing::instrument(skip(ctx))]
+pub async fn handle_set_auto_reindex(
+    cmd: SetAutoReindexCommand,
+    ctx: &AppContext,
+) -> Result<SetAutoReindexResponse, AppError> {
+    set_auto_reindex::run(cmd, &ctx.db).await
 }
 
 // handle_purge_installation_index────────────────────────────────────────────
@@ -251,6 +278,8 @@ pub struct IndexStatusResponse {
     /// exactly when `status` is `stale` (or a job is running).
     pub head_commit_sha: Option<String>,
     pub last_indexed_at: Option<DateTime<Utc>>,
+    /// Whether the live index re-indexes itself when its branch moves.
+    pub auto_reindex: bool,
     pub last_job: Option<IndexJobSummary>,
 }
 

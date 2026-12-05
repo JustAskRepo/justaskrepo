@@ -24,22 +24,18 @@ export function failure(err: unknown): Block[] {
   return error.kind === "auth" ? SIGNED_OUT : [{ type: "error", error }];
 }
 
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+/** A reason to follow a colon: lower-case first letter, no closing stop. */
+const clause = (s: string) => (s.charAt(0).toLowerCase() + s.slice(1)).replace(/[.!?]$/, "");
 
-/** What became of each repository asked to be indexed, failures grouped by reason. */
-export function indexReport(
-  targets: RepoSummary[],
-  results: PromiseSettledResult<EnqueueIndexResponse>[],
-): Block[] {
-  const started: RepoSummary[] = [];
-  const already: RepoSummary[] = [];
+/** Each repository's result, with the failures grouped by reason. */
+function outcomes<T>(targets: RepoSummary[], results: PromiseSettledResult<T>[]) {
+  const done: { repo: RepoSummary; value: T }[] = [];
   const failed = new Map<string, RepoSummary[]>();
   let signedOut = false;
-
   targets.forEach((repo, i) => {
     const result = results[i];
     if (result.status === "fulfilled") {
-      (result.value.deduped ? already : started).push(repo);
+      done.push({ repo, value: result.value });
       return;
     }
     const error = describeError(result.reason);
@@ -47,9 +43,20 @@ export function indexReport(
       signedOut = true;
       return;
     }
-    const reason = error.kind === "notFound" ? "not connected anymore" : lowerFirst(error.inline);
+    const reason = error.kind === "notFound" ? "not connected anymore" : clause(error.inline);
     failed.set(reason, [...(failed.get(reason) ?? []), repo]);
   });
+  return { done, failed, signedOut };
+}
+
+/** What became of each repository asked to be indexed, failures grouped by reason. */
+export function indexReport(
+  targets: RepoSummary[],
+  results: PromiseSettledResult<EnqueueIndexResponse>[],
+): Block[] {
+  const { done, failed, signedOut } = outcomes(targets, results);
+  const started = done.filter((d) => !d.value.deduped).map((d) => d.repo);
+  const already = done.filter((d) => d.value.deduped).map((d) => d.repo);
 
   const blocks: Block[] = [];
   if (started.length > 0) blocks.push(text(`Queued ${names(started)}.`));
@@ -59,5 +66,31 @@ export function indexReport(
   const indexing = [...started, ...already].map((r) => r.repository_id);
   if (indexing.length > 0) blocks.push({ type: "progress", repoIds: indexing });
   for (const [reason, repos] of failed) blocks.push(text(`Couldn't queue ${names(repos)}: ${reason}.`));
+  return signedOut ? [...blocks, ...SIGNED_OUT] : blocks;
+}
+
+/** What became of turning automatic re-indexing on or off, failures grouped by reason. */
+export function autoReindexReport(
+  targets: RepoSummary[],
+  enabled: boolean,
+  results: PromiseSettledResult<void>[],
+): Block[] {
+  const { done, failed, signedOut } = outcomes(targets, results);
+  const set = done.map((d) => d.repo);
+  const blocks: Block[] = [];
+  if (set.length > 0) {
+    const one = set.length === 1;
+    blocks.push(
+      text(
+        enabled
+          ? `${names(set)} will now re-index ${one ? "itself" : "themselves"} when ${one ? "its branch moves" : "their branches move"}, once the pushes settle. Unchanged code keeps its embeddings.`
+          : `${names(set)} will no longer re-index on ${one ? "its" : "their"} own. Say "re-index" when you want ${one ? "it" : "them"} current.`,
+      ),
+      { type: "repos", repoIds: set.map((r) => r.repository_id) },
+    );
+  }
+  for (const [reason, repos] of failed) {
+    blocks.push(text(`Couldn't turn automatic re-indexing ${enabled ? "on" : "off"} for ${names(repos)}: ${reason}.`));
+  }
   return signedOut ? [...blocks, ...SIGNED_OUT] : blocks;
 }

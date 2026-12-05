@@ -130,6 +130,15 @@ export function startIndexing(repoId: string): Promise<EnqueueIndexResponse> {
   return request<EnqueueIndexResponse>(`/repositories/${repoId}/index`, { method: "POST" });
 }
 
+/** PUT /api/repositories/:id/auto-reindex — 409 when the repository has never been indexed. */
+export function setAutoReindex(repoId: string, enabled: boolean): Promise<void> {
+  return requestNoContent(`/repositories/${repoId}/auto-reindex`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
 /**
  * POST /api/chat/messages — store a question and get the reply to stream.
  *

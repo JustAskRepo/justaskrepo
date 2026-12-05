@@ -13,6 +13,7 @@ const repo = (id: string, over: Partial<RepoSummary> = {}): RepoSummary => ({
   last_indexed_commit_sha: "old",
   head_commit_sha: "old",
   last_indexed_at: "2026-12-04T00:00:00Z",
+  auto_reindex: false,
   ...over,
 });
 
@@ -32,6 +33,7 @@ const status = (id: string, over: Partial<RepoStatus> = {}): RepoStatus => ({
   last_indexed_commit_sha: "old",
   head_commit_sha: "old",
   last_indexed_at: "2026-12-04T00:00:00Z",
+  auto_reindex: false,
   last_index_job: job(),
   ...over,
 });
@@ -54,6 +56,10 @@ describe("withStatuses", () => {
     const [a, b] = withStatuses([repo("a"), repo("b")], [done]);
     expect(a).toMatchObject({ current_index_status: "indexed", last_indexed_commit_sha: "new", last_indexed_at: "2026-12-05T00:00:00Z" });
     expect(b).toEqual(repo("b"));
+  });
+
+  it("picks up automatic re-indexing turned on elsewhere", () => {
+    expect(withStatuses([repo("a")], [status("a", { auto_reindex: true })])[0].auto_reindex).toBe(true);
   });
 
   it("returns the same list when nothing changed", () => {

@@ -78,6 +78,10 @@ enum IntentFrame {
     Index {
         repository_ids: Vec<String>,
     },
+    SetAutoReindex {
+        repository_ids: Vec<String>,
+        enabled: bool,
+    },
     Install,
     Refresh,
     Ask {
@@ -107,6 +111,13 @@ impl From<PromptIntentResponse> for IntentFrame {
             },
             PromptIntentResponse::Index { repository_ids } => Self::Index {
                 repository_ids: ids(repository_ids),
+            },
+            PromptIntentResponse::SetAutoReindex {
+                repository_ids,
+                enabled,
+            } => Self::SetAutoReindex {
+                repository_ids: ids(repository_ids),
+                enabled,
             },
             PromptIntentResponse::Install => Self::Install,
             PromptIntentResponse::Refresh => Self::Refresh,

@@ -141,6 +141,11 @@ pub struct IndexingConfig {
     /// How often the sweep asks GitHub where each indexed branch is. Push
     /// webhooks report moves at once; this catches the ones that never arrive.
     pub head_check_interval: Duration,
+    /// An index set to follow its branch is re-indexed once the branch has
+    /// been quiet this long after moving, so a burst of pushes is one job...
+    pub auto_reindex_quiet: Duration,
+    /// ...or once it has been behind this long, if the branch is never quiet.
+    pub auto_reindex_max_wait: Duration,
 }
 
 #[derive(Debug)]
@@ -237,6 +242,8 @@ impl AppConfig {
                 max_file_bytes: parsed_or("INDEXING_MAX_FILE_BYTES", "524288")?,
                 max_chunks: parsed_or("INDEXING_MAX_CHUNKS", "15000")?,
                 head_check_interval: seconds_or("INDEXING_HEAD_CHECK_INTERVAL_SECS", "1800")?,
+                auto_reindex_quiet: seconds_or("INDEXING_AUTO_REINDEX_QUIET_SECS", "300")?,
+                auto_reindex_max_wait: seconds_or("INDEXING_AUTO_REINDEX_MAX_WAIT_SECS", "3600")?,
             },
             chat: ChatConfig {
                 history_messages: parsed_or("CHAT_HISTORY_MESSAGES", "8")?,
@@ -312,6 +319,20 @@ impl AppConfig {
                  indexed repository every few seconds"
                     .to_owned(),
             ));
+        }
+
+        let (quiet, max_wait) = (
+            self.indexing.auto_reindex_quiet,
+            self.indexing.auto_reindex_max_wait,
+        );
+        if quiet.as_secs() < 60 || max_wait < quiet {
+            return Err(ConfigError::Inconsistent(format!(
+                "INDEXING_AUTO_REINDEX_QUIET_SECS is {}s and INDEXING_AUTO_REINDEX_MAX_WAIT_SECS \
+                 is {}s; the quiet window must be at least 60s, or every push starts a job, \
+                 and the longest wait no shorter than it",
+                quiet.as_secs(),
+                max_wait.as_secs()
+            )));
         }
 
         if self.indexing.workers == 0 {

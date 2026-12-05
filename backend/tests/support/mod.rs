@@ -314,6 +314,8 @@ fn config(database_url: String, valkey_url: String) -> AppConfig {
             max_file_bytes: 524_288,
             max_chunks: 15_000,
             head_check_interval: Duration::from_secs(1800),
+            auto_reindex_quiet: Duration::from_secs(300),
+            auto_reindex_max_wait: Duration::from_secs(3600),
         },
         chat: ChatConfig {
             history_messages: 8,

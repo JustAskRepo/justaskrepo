@@ -51,6 +51,23 @@ pub(in crate::modules::chat) fn declarations() -> Value {
             }
         },
         {
+            "name": "set_auto_reindex",
+            "description": "Turn automatic re-indexing on or off: whether an index re-indexes itself from now on whenever its branch moves. Not for re-indexing now.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "enabled": { "type": "boolean", "description": "true to turn it on, false to turn it off." },
+                    "repositories": repositories,
+                    "selection": {
+                        "type": "string",
+                        "enum": ["all"],
+                        "description": "Only when the user asks for every repository. Leave it out otherwise."
+                    }
+                },
+                "required": ["enabled"]
+            }
+        },
+        {
             "name": "install_app",
             "description": "Add or connect more repositories by installing the GitHub App.",
             "parameters": { "type": "object", "properties": {} }

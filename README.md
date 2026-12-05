@@ -68,6 +68,7 @@ Every module has the same four layers — `api.rs`, `domain/`, `application/`, `
 3. **Store** — chunks and their vectors land in Qdrant; metadata lives in PostgreSQL. Indexing jobs are queued in PostgreSQL and run by in-process workers off the request path; Valkey holds live job progress, sessions, and cached GitHub tokens (ADR-010).
 4. **Retrieve** — queries run through a hybrid pipeline combining BM25 keyword matching with vector similarity, returning semantically coherent code units.
 5. **Answer** — retrieved context grounds a Gemini-powered chat interface that responds with relevant code.
+6. **Keep up** — each index tracks its branch and shows when it falls behind. Ask to keep a repository up to date and it re-indexes itself once the pushes settle, embedding only the chunks that changed (ADR-010).
 
 ---
 

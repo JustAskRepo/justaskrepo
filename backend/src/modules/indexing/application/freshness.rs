@@ -1,9 +1,11 @@
-// Where each indexed branch is now (ADR-010 decision 6). A push webhook says
-// so the moment it happens; this sweep is the fallback for deliveries that
-// never arrive, and the on-demand check behind "refresh".
+// Where each indexed branch is now, and catching up the indexes set to follow
+// theirs (ADR-010 decision 6). A push webhook reports a move the moment it
+// happens; this sweep is the fallback for deliveries that never arrive, the
+// on-demand check behind "refresh", and the loop that re-indexes.
 
 use std::collections::HashMap;
 
+use chrono::{TimeDelta, Utc};
 use secrecy::SecretString;
 
 use crate::{
@@ -12,6 +14,9 @@ use crate::{
     shared_kernel::{error::AppError, types::InstallationId},
 };
 
+use crate::modules::indexing::api::IndexRepoCommand;
+use crate::modules::indexing::application::commands::index_repo;
+use crate::modules::indexing::domain::job::ReindexPolicy;
 use crate::modules::indexing::infrastructure::github_source;
 use crate::modules::indexing::infrastructure::job_repository::{self, HeadCheck};
 
@@ -74,10 +79,51 @@ async fn head_of(
     Ok(check.commit_sha != head)
 }
 
-/// Every minute, checks the live indexes not checked for an interval.
+/// Queues a job for each index that follows its branch and is due one. It
+/// compares where each branch is with what is indexed on every tick, rather
+/// than reacting to pushes, so a lost delivery or a push during a job is
+/// caught up all the same. The one-active-job rule dedupes against a person
+/// asking at the same moment; the job reads the branch when it runs.
+async fn reindex_behind(policy: ReindexPolicy, ctx: &AppContext) {
+    let candidates = match job_repository::reindex_candidates(&ctx.db).await {
+        Ok(candidates) => candidates,
+        Err(error) => {
+            tracing::warn!(%error, "could not find indexes to catch up");
+            return;
+        }
+    };
+    let now = Utc::now();
+    for candidate in candidates.into_iter().filter(|c| policy.due(c.lag, now)) {
+        let repository = candidate.full_name.0.clone();
+        let queued = index_repo::run(
+            IndexRepoCommand {
+                repository_id: candidate.repository_id,
+                installation_id: candidate.installation_id,
+                repo_full_name: candidate.full_name,
+                git_ref: Some(candidate.git_ref),
+                requested_by: None,
+            },
+            &ctx.db,
+        )
+        .await;
+        match queued {
+            Ok(job) => {
+                tracing::info!(%repository, job_id = %job.job_id, "branch moved; re-index queued")
+            }
+            Err(error) => tracing::warn!(%error, %repository, "could not queue a re-index"),
+        }
+    }
+}
+
+/// Every minute, checks the live indexes not checked for an interval, then
+/// catches up the ones set to follow their branch.
 pub(crate) async fn sweep(ctx: AppContext) {
     let tick = std::time::Duration::from_secs(60);
     let interval = ctx.indexing.head_check_interval.as_secs_f64();
+    let policy = ReindexPolicy {
+        quiet: TimeDelta::from_std(ctx.indexing.auto_reindex_quiet).unwrap_or(TimeDelta::MAX),
+        max_wait: TimeDelta::from_std(ctx.indexing.auto_reindex_max_wait).unwrap_or(TimeDelta::MAX),
+    };
     loop {
         match job_repository::claim_head_checks(interval, SWEEP_BATCH, &ctx.db).await {
             Ok(due) if !due.is_empty() => {
@@ -87,6 +133,7 @@ pub(crate) async fn sweep(ctx: AppContext) {
             Ok(_) => {}
             Err(error) => tracing::warn!(%error, "could not claim head checks"),
         }
+        reindex_behind(policy, &ctx).await;
         tokio::time::sleep(tick).await;
     }
 }

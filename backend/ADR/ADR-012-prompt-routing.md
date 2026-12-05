@@ -35,7 +35,8 @@ list the caller passed in: full name first, then a short name only if it is uniq
 name that matches nothing is dropped, so the model cannot add a repository to act on.
 Selections such as "everything stale" are computed from the statuses here, not by the
 model. The model sets a selection only when the user asks for a group by state, so a bare
-"re-index" means the repositories named, or else the focused one. Conversations are named by their number in the list, so the model can only pick one
+"re-index" means the repositories named, or else the focused one. `set_auto_reindex` must
+say on or off; without `enabled`, the reply asks which. Conversations are named by their number in the list, so the model can only pick one
 of the user's own. "Delete this chat" with no number means the open one. An unscoped question goes to the focused repository, or else to the only indexed
 one, if there is exactly one.
 

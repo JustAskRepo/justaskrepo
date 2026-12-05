@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT repository_id, commit_sha, head_sha, indexed_at\n        FROM repository_index\n        WHERE repository_id = ANY($1)\n        ",
+  "query": "\n        SELECT repository_id, commit_sha, head_sha, indexed_at, auto_reindex\n        FROM repository_index\n        WHERE repository_id = ANY($1)\n        ",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "indexed_at"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "auto_reindex",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "auto_reindex"
+          }
+        }
       }
     ],
     "parameters": {
@@ -57,8 +68,9 @@
       false,
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "47452e8146e7c59e9d58e53757ddd8c2b780b2837f9c28b969fd2861608fea2e"
+  "hash": "3b5f05d059bdfb947982c2112c1c2eca1877fff3a947b91d35c82f106aac9669"
 }

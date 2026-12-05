@@ -2,7 +2,9 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::modules::indexing::domain::job::{FailureReason, JobStage, JobStatus, MAX_ATTEMPTS};
+use crate::modules::indexing::domain::job::{
+    FailureReason, JobStage, JobStatus, Lag, MAX_ATTEMPTS,
+};
 use crate::shared_kernel::{
     error::AppError,
     types::{IndexJobId, InstallationId, RepoFullName, RepositoryId, UserId},
@@ -59,6 +61,7 @@ pub(in crate::modules::indexing) struct LiveIndex {
     pub(in crate::modules::indexing) commit_sha: String,
     pub(in crate::modules::indexing) head_sha: Option<String>,
     pub(in crate::modules::indexing) indexed_at: DateTime<Utc>,
+    pub(in crate::modules::indexing) auto_reindex: bool,
 }
 
 struct JobRow {
@@ -180,7 +183,7 @@ pub(in crate::modules::indexing) async fn live_indexes(
 ) -> Result<Vec<LiveIndex>, AppError> {
     let rows = sqlx::query!(
         r#"
-        SELECT repository_id, commit_sha, head_sha, indexed_at
+        SELECT repository_id, commit_sha, head_sha, indexed_at, auto_reindex
         FROM repository_index
         WHERE repository_id = ANY($1)
         "#,
@@ -197,6 +200,7 @@ pub(in crate::modules::indexing) async fn live_indexes(
             commit_sha: r.commit_sha,
             head_sha: r.head_sha,
             indexed_at: r.indexed_at,
+            auto_reindex: r.auto_reindex,
         })
         .collect())
 }
@@ -361,10 +365,10 @@ pub(in crate::modules::indexing) async fn complete(
 
     // A head recorded while the job ran differs from both the commit the index
     // had and the one it now has: it is newer than either, so it stays and the
-    // index is stale on arrival. Otherwise the branch is where it was indexed.
-    // Either way the head is left unchecked, so the sweep reads the branch from
-    // GitHub within a minute — which also catches a push to a branch that had
-    // no index to record it against.
+    // index is stale on arrival, from now. Otherwise the branch is where it was
+    // indexed. Either way the head is left unchecked, so the sweep reads the
+    // branch from GitHub within a minute — which also catches a push to a
+    // branch that had no index to record it against.
     sqlx::query!(
         r#"
         INSERT INTO repository_index
@@ -382,6 +386,12 @@ pub(in crate::modules::indexing) async fn complete(
                   OR repository_index.head_sha = repository_index.commit_sha
                 THEN EXCLUDED.commit_sha
                 ELSE repository_index.head_sha
+            END,
+            stale_since = CASE
+                WHEN repository_index.head_sha IS NULL
+                  OR repository_index.head_sha IN (repository_index.commit_sha, EXCLUDED.commit_sha)
+                THEN NULL
+                ELSE now()
             END,
             head_checked_at = NULL
         "#,
@@ -623,7 +633,9 @@ pub(in crate::modules::indexing) async fn indexed_ref(
     .map_err(AppError::internal)
 }
 
-/// A head read from GitHub itself, so it is verified.
+/// A head read from GitHub itself, so it is verified. Moving the head stamps
+/// when it moved, and the index's staleness starts or ends with it (the times
+/// an automatic re-index waits on).
 pub(in crate::modules::indexing) async fn record_head(
     repository_id: RepositoryId,
     head_sha: &str,
@@ -631,7 +643,17 @@ pub(in crate::modules::indexing) async fn record_head(
 ) -> Result<(), AppError> {
     sqlx::query!(
         r#"
-        UPDATE repository_index SET head_sha = $2, head_checked_at = now()
+        UPDATE repository_index
+        SET head_moved_at = CASE
+                WHEN head_sha IS DISTINCT FROM $2 THEN now()
+                ELSE head_moved_at
+            END,
+            stale_since = CASE
+                WHEN commit_sha = $2 THEN NULL
+                ELSE COALESCE(stale_since, now())
+            END,
+            head_sha = $2,
+            head_checked_at = now()
         WHERE repository_id = $1
         "#,
         repository_id.0,
@@ -646,7 +668,8 @@ pub(in crate::modules::indexing) async fn record_head(
 /// A head a push delivery reported. It is verified only when the push started
 /// from the head we hold; a gap means a delivery was lost or arrived out of
 /// order, so the head is left unchecked for the sweep to read from GitHub. A
-/// repeat of the delivery we already applied changes nothing.
+/// repeat of the delivery we already applied changes nothing. Movement and
+/// staleness are stamped as in `record_head`.
 pub(in crate::modules::indexing) async fn record_pushed_head(
     repository_id: RepositoryId,
     previous_head_sha: Option<&str>,
@@ -661,6 +684,14 @@ pub(in crate::modules::indexing) async fn record_pushed_head(
                 WHEN head_sha = $2 THEN now()
                 ELSE NULL
             END,
+            head_moved_at = CASE
+                WHEN head_sha IS DISTINCT FROM $3 THEN now()
+                ELSE head_moved_at
+            END,
+            stale_since = CASE
+                WHEN commit_sha = $3 THEN NULL
+                ELSE COALESCE(stale_since, now())
+            END,
             head_sha = $3
         WHERE repository_id = $1
         "#,
@@ -672,6 +703,79 @@ pub(in crate::modules::indexing) async fn record_pushed_head(
     .await
     .map_err(AppError::internal)?;
     Ok(())
+}
+
+/// Turns automatic re-indexing on or off. `false` when the repository has no
+/// live index to set it on.
+pub(in crate::modules::indexing) async fn set_auto_reindex(
+    repository_id: RepositoryId,
+    enabled: bool,
+    db: &PgPool,
+) -> Result<bool, AppError> {
+    let result = sqlx::query!(
+        "UPDATE repository_index SET auto_reindex = $2 WHERE repository_id = $1",
+        repository_id.0,
+        enabled
+    )
+    .execute(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// A live index that follows its branch and is behind it, with what a job to
+/// catch it up needs.
+pub(in crate::modules::indexing) struct ReindexCandidate {
+    pub(in crate::modules::indexing) repository_id: RepositoryId,
+    pub(in crate::modules::indexing) installation_id: InstallationId,
+    pub(in crate::modules::indexing) full_name: RepoFullName,
+    pub(in crate::modules::indexing) git_ref: String,
+    pub(in crate::modules::indexing) lag: Lag,
+}
+
+/// Every opted-in live index behind a verified head with no job queued or
+/// running. Whether each is due yet is the domain's call (`ReindexPolicy`).
+pub(in crate::modules::indexing) async fn reindex_candidates(
+    db: &PgPool,
+) -> Result<Vec<ReindexCandidate>, AppError> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT ri.repository_id, ri.installation_id, j.full_name, j.git_ref,
+               ri.head_moved_at, ri.stale_since,
+               CASE WHEN latest.status = 'failed' THEN latest.created_at END
+                   AS "failed_job_at?: DateTime<Utc>"
+        FROM repository_index ri
+        JOIN index_jobs j ON j.id = ri.current_job_id
+        JOIN LATERAL (
+            SELECT status, created_at FROM index_jobs
+            WHERE repository_id = ri.repository_id
+            ORDER BY created_at DESC
+            LIMIT 1
+        ) latest ON true
+        WHERE ri.auto_reindex
+          AND ri.head_sha <> ri.commit_sha
+          AND ri.head_checked_at IS NOT NULL
+          AND latest.status NOT IN ('queued', 'running')
+        "#
+    )
+    .fetch_all(db)
+    .await
+    .map_err(AppError::internal)?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| ReindexCandidate {
+            repository_id: RepositoryId(r.repository_id),
+            installation_id: InstallationId(r.installation_id),
+            full_name: RepoFullName(r.full_name),
+            git_ref: r.git_ref,
+            lag: Lag {
+                head_moved_at: r.head_moved_at,
+                stale_since: r.stale_since,
+                failed_job_at: r.failed_job_at,
+            },
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -990,6 +1094,95 @@ mod tests {
 
         assert!(!heartbeat(lease, &db).await?);
         assert_eq!(status(job_id, &db).await?, Some(JobStatus::Cancelled));
+        Ok(())
+    }
+
+    /// Whether the head has a move time and the index a stale-since time.
+    async fn stamps(db: &PgPool, repository_id: RepositoryId) -> Result<(bool, bool), AppError> {
+        sqlx::query_as(
+            "SELECT head_moved_at IS NOT NULL, stale_since IS NOT NULL FROM repository_index
+             WHERE repository_id = $1",
+        )
+        .bind(repository_id.0)
+        .fetch_one(db)
+        .await
+        .map_err(AppError::internal)
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn a_head_that_moves_off_the_commit_starts_staleness_and_one_back_on_it_ends_it()
+    -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let (repository_id, installation_id) = (RepositoryId(unique()), InstallationId(unique()));
+        live_index(&db, repository_id, installation_id, &sha('a'), &sha('a')).await?;
+        assert_eq!(stamps(&db, repository_id).await?, (false, false));
+
+        record_head(repository_id, &sha('b'), &db).await?;
+        assert_eq!(stamps(&db, repository_id).await?, (true, true));
+
+        record_pushed_head(repository_id, Some(&sha('b')), &sha('a'), &db).await?;
+        assert_eq!(stamps(&db, repository_id).await?, (true, false));
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn completing_behind_a_newer_head_is_stale_from_then() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let (repository_id, installation_id) = (RepositoryId(unique()), InstallationId(unique()));
+        live_index(&db, repository_id, installation_id, &sha('a'), &sha('a')).await?;
+        let job = running_job(&db, repository_id, installation_id, &sha('b')).await?;
+        record_pushed_head(repository_id, Some(&sha('a')), &sha('c'), &db).await?;
+
+        assert!(complete(&job, &sha('b'), 1, 0, &db).await?);
+        assert_eq!(stamps(&db, repository_id).await?, (true, true));
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn only_opted_in_indexes_behind_a_verified_head_and_idle_are_candidates()
+    -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let installation_id = InstallationId(unique());
+        let behind_by = |head: char| {
+            let db = db.clone();
+            async move {
+                let repository_id = RepositoryId(unique());
+                live_index(&db, repository_id, installation_id, &sha('a'), &sha('a')).await?;
+                record_head(repository_id, &sha(head), &db).await?;
+                Ok::<_, AppError>(repository_id)
+            }
+        };
+
+        let follows = behind_by('b').await?;
+        assert!(set_auto_reindex(follows, true, &db).await?);
+        let not_opted_in = behind_by('b').await?;
+        let busy = behind_by('b').await?;
+        set_auto_reindex(busy, true, &db).await?;
+        running_job(&db, busy, installation_id, &sha('b')).await?;
+        let unverified = behind_by('a').await?;
+        set_auto_reindex(unverified, true, &db).await?;
+        record_pushed_head(unverified, Some(&sha('x')), &sha('b'), &db).await?;
+        let failed = behind_by('b').await?;
+        set_auto_reindex(failed, true, &db).await?;
+        let job = running_job(&db, failed, installation_id, &sha('b')).await?;
+        fail(job.lease(), FailureReason::TooLarge, &db).await?;
+        assert!(!set_auto_reindex(RepositoryId(unique()), true, &db).await?);
+
+        let candidates = reindex_candidates(&db).await?;
+        let lag = |id: RepositoryId| {
+            candidates
+                .iter()
+                .find(|c| c.repository_id == id)
+                .map(|c| c.lag)
+        };
+        assert!(lag(follows).is_some_and(|l| l.stale_since.is_some() && l.failed_job_at.is_none()));
+        assert!(lag(failed).is_some_and(|l| l.failed_job_at.is_some()));
+        for skipped in [not_opted_in, busy, unverified] {
+            assert!(lag(skipped).is_none());
+        }
         Ok(())
     }
 }

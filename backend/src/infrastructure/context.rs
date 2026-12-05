@@ -71,6 +71,8 @@ pub struct IndexingContext {
     pub max_file_bytes: u64,
     pub max_chunks: usize,
     pub head_check_interval: Duration,
+    pub auto_reindex_quiet: Duration,
+    pub auto_reindex_max_wait: Duration,
 }
 
 impl std::fmt::Debug for IndexingContext {
@@ -109,6 +111,8 @@ impl IndexingContext {
             max_file_bytes: config.indexing.max_file_bytes,
             max_chunks: config.indexing.max_chunks,
             head_check_interval: config.indexing.head_check_interval,
+            auto_reindex_quiet: config.indexing.auto_reindex_quiet,
+            auto_reindex_max_wait: config.indexing.auto_reindex_max_wait,
         })
     }
 }

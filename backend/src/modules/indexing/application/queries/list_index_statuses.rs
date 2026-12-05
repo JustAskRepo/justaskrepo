@@ -47,6 +47,7 @@ pub(crate) fn summarise(
         status: status.as_str(),
         last_indexed_commit_sha: live.as_ref().map(|l| l.commit_sha.clone()),
         head_commit_sha: live.as_ref().and_then(|l| l.head_sha.clone()),
+        auto_reindex: live.as_ref().is_some_and(|l| l.auto_reindex),
         last_indexed_at: live.map(|l| l.indexed_at),
         last_job: job.map(|j| IndexJobSummary {
             id: j.id,

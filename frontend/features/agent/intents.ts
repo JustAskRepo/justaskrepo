@@ -20,6 +20,8 @@ export function fromWire(wire: WireIntent): Intent | null {
       return { kind: "status", repoIds: wire.repository_ids };
     case "index":
       return { kind: "index", repoIds: wire.repository_ids, confirmed: false };
+    case "set_auto_reindex":
+      return { kind: "autoReindex", repoIds: wire.repository_ids, enabled: wire.enabled };
     case "ask":
       return { kind: "ask", repoIds: wire.repository_ids, question: wire.question };
     case "new_chat":
@@ -118,6 +120,17 @@ export function parseIntent(
     /^(show |list |open )?(my )?(chat )?(history|conversations|chats|past (chats|conversations|questions)|previous (chats|conversations|questions))\b/.test(t)
   ) {
     return { kind: "history" };
+  }
+
+  // Before indexing: "auto re-index" says re-index too.
+  if (/\bauto(matic(ally)?)?[- ]?re-?index/.test(t) || /\b(keep|stay)s?\b.*\bup[- ]to[- ]date\b/.test(t)) {
+    const off = /\b(off|stop|disable|don'?t|no longer|never)\b/.test(t);
+    const on = /\b(on|enable|start|keep|stay)\b/.test(t);
+    if (!off && !on) return { kind: "say", text: "Should automatic re-indexing be on or off?" };
+    const repoIds = /\b(all|everything|every repo)\b/.test(t)
+      ? repos.filter((r) => r.current_index_status !== "never_indexed").map((r) => r.repository_id)
+      : target;
+    return { kind: "autoReindex", repoIds, enabled: !off };
   }
 
   if (/^(please\s+)?(re-?index|index|rebuild|re-?run)\b/.test(t) || /\bre-?index\b/.test(t)) {

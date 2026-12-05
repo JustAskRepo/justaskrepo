@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -13,8 +13,9 @@ use crate::{
     infrastructure::{AppContext, http::middleware::CurrentUser},
     modules::indexing::{
         CheckIndexHeadsCommand, GetIndexStatusQuery, IndexRepoCommand, IndexStatusResponse,
-        ListIndexStatusesQuery, handle_check_index_heads, handle_get_index_status,
-        handle_index_repo, handle_list_index_statuses,
+        ListIndexStatusesQuery, SetAutoReindexCommand, handle_check_index_heads,
+        handle_get_index_status, handle_index_repo, handle_list_index_statuses,
+        handle_set_auto_reindex,
     },
     modules::installations::{
         ListUserRepositoriesQuery, RefreshUserInstallationsCommand, UserRepositoryResponse,
@@ -33,6 +34,7 @@ pub fn protected_routes() -> Router<AppContext> {
         .route("/repositories", get(list_repositories))
         .route("/repositories/{id}/index", post(index_repository))
         .route("/repositories/{id}/status", get(repository_status))
+        .route("/repositories/{id}/auto-reindex", put(set_auto_reindex))
 }
 
 /// The dashboard row. Two modules' data in one shape: identity and visibility
@@ -54,6 +56,7 @@ struct RepoSummary {
     last_indexed_commit_sha: Option<String>,
     head_commit_sha: Option<String>,
     last_indexed_at: Option<String>,
+    auto_reindex: bool,
 }
 
 /// Refreshes before it reads, then reads.
@@ -142,11 +145,11 @@ async fn list_repositories(
 /// for is `never_indexed`, which is the true answer rather than a placeholder.
 fn summarise(repo: UserRepositoryResponse, status: Option<IndexStatusResponse>) -> RepoSummary {
     let (current_index_status, last_indexed_commit_sha, head_commit_sha, last_indexed_at) =
-        match status {
+        match &status {
             Some(s) => (
                 s.status,
-                s.last_indexed_commit_sha,
-                s.head_commit_sha,
+                s.last_indexed_commit_sha.clone(),
+                s.head_commit_sha.clone(),
                 s.last_indexed_at,
             ),
             None => ("never_indexed", None, None, None),
@@ -162,7 +165,33 @@ fn summarise(repo: UserRepositoryResponse, status: Option<IndexStatusResponse>) 
         last_indexed_commit_sha,
         head_commit_sha,
         last_indexed_at: last_indexed_at.map(|t| t.to_rfc3339()),
+        auto_reindex: status.is_some_and(|s| s.auto_reindex),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct AutoReindexBody {
+    enabled: bool,
+}
+
+/// `204`: stored. Turning it on for a repository that has never been indexed
+/// is `409`, which the prompt reports as "index this repository first".
+async fn set_auto_reindex(
+    State(ctx): State<AppContext>,
+    Path(id): Path<i64>,
+    user: CurrentUser,
+    Json(body): Json<AutoReindexBody>,
+) -> Result<StatusCode, AppError> {
+    let repo = visible_repository(&ctx, user.user_id, id).await?;
+    handle_set_auto_reindex(
+        SetAutoReindexCommand {
+            repository_id: repo.repository_id,
+            enabled: body.enabled,
+        },
+        &ctx,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The repository, if this user may see it. Asking `installations` is the
@@ -228,6 +257,7 @@ struct RepoStatus {
     last_indexed_commit_sha: Option<String>,
     head_commit_sha: Option<String>,
     last_indexed_at: Option<DateTime<Utc>>,
+    auto_reindex: bool,
     last_index_job: Option<IndexJob>,
 }
 
@@ -262,6 +292,7 @@ async fn repository_status(
         last_indexed_commit_sha: status.last_indexed_commit_sha,
         head_commit_sha: status.head_commit_sha,
         last_indexed_at: status.last_indexed_at,
+        auto_reindex: status.auto_reindex,
         last_index_job: status.last_job.map(|job| IndexJob {
             id: job.id.to_string(),
             status: job.status,

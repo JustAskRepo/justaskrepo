@@ -118,7 +118,27 @@ A push is a hint, not the truth, because deliveries can be lost or arrive out of
 - **After every job:** the head is left unchecked for the sweep to confirm. This also catches
   a push that arrived before the repository had an index to record it against.
 
-Staleness is reported, not acted on: re-indexing stays a user decision.
+Staleness is acted on only where someone opted in. `repository_index.auto_reindex` is
+off by default and is set per repository with `SetAutoReindexCommand`, through
+`PUT /api/repositories/{id}/auto-reindex` or a prompt. Every minute, after the head checks,
+the sweep compares each opted-in index with its branch. It queues a job, through the same
+one-active-job rule a person's request goes through, as soon as either of these holds:
+
+- **The branch is quiet:** it has not moved for `INDEXING_AUTO_REINDEX_QUIET_SECS`
+  (default 300), counted from `head_moved_at`. A burst of pushes becomes one job.
+- **The longest wait is up:** the index has been behind for
+  `INDEXING_AUTO_REINDEX_MAX_WAIT_SECS` (default 3600), counted from `stale_since`. A
+  branch that is never quiet is still indexed.
+
+Two rules keep it from looping:
+
+- **An unverified head is never acted on.** A push that skips a head, and every completed
+  job, leave the head unchecked until the sweep has read it from GitHub.
+- **A head a job failed on waits for a new one.** If the latest job failed and the branch
+  has not moved since that job was queued, nothing is queued.
+
+The job reads the branch when it runs, so it indexes the newest commit rather than the
+one that set it off.
 
 ## Rationale
 
@@ -194,6 +214,15 @@ without waiting. Recording the head, rather than queueing a job on every push, k
 embedding cost under the user's control: a busy repository would otherwise re-embed on
 every commit.
 
+**Opt-in, reconciled re-indexing (6).** The sweep compares where each branch is with
+what is indexed on every tick, the way a Kubernetes controller reconciles, instead of
+starting a job from each webhook. A lost delivery, a push during a job, or a restart is
+therefore caught up on the next tick without a special case. A quiet window plus a
+longest wait is the usual debounce pair. A retry is keyed to the branch moving, not to a
+timer, because the same commit fails the same way and a cooldown only slows the loop. It
+stays opt-in because it spends the user's quota without asking. Decision 4 makes each job
+cost only what changed, but that is still a cost the user should choose.
+
 ## Consequences
 
 - **Positive:** A job is never lost between two stores; the table answers "what happened to
@@ -227,6 +256,10 @@ every commit.
 
 - **Negative:** Freshness needs the App subscribed to `push` events. Without that, the
   sweep alone limits detection to one interval.
+- **Positive:** An opted-in index catches up within the quiet window, plus up to a minute,
+  of the last push. It recovers from lost deliveries on its own.
+- **Negative:** An automatic job that fails is not retried until the branch moves again.
+  Until then, or until someone re-indexes, the repository shows `failed`.
 
 ## Review Trigger
 
@@ -239,5 +272,6 @@ every commit.
   for more Gemini requests.
 - Retrieval quality needs more than one vector per chunk (hybrid search), which revisits
   the payload shape in decision 4.
-- Users ask for indexes that follow their branch automatically, which turns decision 6's
-  report into a trigger (an opt-in auto re-index, which decision 4 makes cheap).
+- Automatic re-indexing is wanted by default, or for branches other than the one indexed
+  (decision 6).
+- The one-minute sweep becomes a noticeable delay after the quiet window ends.

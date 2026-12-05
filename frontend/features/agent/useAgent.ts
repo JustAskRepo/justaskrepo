@@ -10,11 +10,12 @@ import {
   replyStreamUrl,
   resolveIntent,
   sendChatMessage,
+  setAutoReindex,
   startIndexing,
 } from "@/lib/api-client";
 import { followReply, isFinal, type FollowedReply } from "@/features/chat/stream";
 import { fromWire, matchesFilter, parseIntent } from "@/features/agent/intents";
-import { SIGNED_OUT, failure, indexReport, plural, text } from "@/features/agent/replies";
+import { SIGNED_OUT, autoReindexReport, failure, indexReport, plural, text } from "@/features/agent/replies";
 import { nextId, reducer, toTurns } from "@/features/agent/thread";
 import type { Block, Intent } from "@/features/agent/types";
 import type { RepoSummary } from "@/types/api";
@@ -22,13 +23,13 @@ import type { RepoSummary } from "@/types/api";
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 const HELP =
-  "Ask anything about your code: mention a repository with @ and I'll answer from its index, with links to the exact lines. I can also list your repositories and how current each index is, queue indexing, add repositories through GitHub, show your past conversations (\"history\"), reopen or delete one by what it was about, and start a fresh one (\"new chat\").";
+  "Ask anything about your code: mention a repository with @ and I'll answer from its index, with links to the exact lines. I can also list your repositories and how current each index is, queue indexing or keep an index up to date by itself (\"keep @repo up to date\"), add repositories through GitHub, show your past conversations (\"history\"), reopen or delete one by what it was about, and start a fresh one (\"new chat\").";
 
 /** How long the backend router gets before the local parser answers instead. */
 const ROUTER_DEADLINE_MS = 3500;
 
 /** What acts on the repository list, and so has to wait for it. */
-const NEEDS_REPOS: ReadonlySet<Intent["kind"]> = new Set(["list", "status", "index", "ask"]);
+const NEEDS_REPOS: ReadonlySet<Intent["kind"]> = new Set(["list", "status", "index", "autoReindex", "ask"]);
 
 export interface AgentDeps {
   repos: RepoSummary[] | null;
@@ -264,6 +265,18 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
           // The new jobs are Axum's own news: no need to ask GitHub.
           void reload();
           return indexReport(targets, results);
+        }
+        case "autoReindex": {
+          const targets = byId(intent.repoIds);
+          if (targets.length === 0) {
+            return [text("Which repository should keep itself up to date? Mention it with @.")];
+          }
+          // Reversible and cheap with reused embeddings, so no confirmation.
+          const results = await Promise.allSettled(
+            targets.map((r) => setAutoReindex(r.repository_id, intent.enabled)),
+          );
+          void reload();
+          return autoReindexReport(targets, intent.enabled, results);
         }
       }
     },

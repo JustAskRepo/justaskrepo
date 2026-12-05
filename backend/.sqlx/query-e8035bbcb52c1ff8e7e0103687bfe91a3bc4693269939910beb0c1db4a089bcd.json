@@ -1,0 +1,93 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT ri.repository_id, ri.installation_id, j.full_name, j.git_ref,\n               ri.head_moved_at, ri.stale_since,\n               CASE WHEN latest.status = 'failed' THEN latest.created_at END\n                   AS \"failed_job_at?: DateTime<Utc>\"\n        FROM repository_index ri\n        JOIN index_jobs j ON j.id = ri.current_job_id\n        JOIN LATERAL (\n            SELECT status, created_at FROM index_jobs\n            WHERE repository_id = ri.repository_id\n            ORDER BY created_at DESC\n            LIMIT 1\n        ) latest ON true\n        WHERE ri.auto_reindex\n          AND ri.head_sha <> ri.commit_sha\n          AND ri.head_checked_at IS NOT NULL\n          AND latest.status NOT IN ('queued', 'running')\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repository_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "repository_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "installation_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "installation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "full_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "index_jobs",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "git_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "index_jobs",
+            "name": "git_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "head_moved_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "head_moved_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "stale_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "stale_since"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "failed_job_at?: DateTime<Utc>",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "e8035bbcb52c1ff8e7e0103687bfe91a3bc4693269939910beb0c1db4a089bcd"
+}

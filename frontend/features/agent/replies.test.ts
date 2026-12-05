@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SIGNED_OUT, failure, indexReport, names } from "@/features/agent/replies";
+import { SIGNED_OUT, autoReindexReport, failure, indexReport, names } from "@/features/agent/replies";
 import { ApiError, NetworkError } from "@/lib/api-client";
 import type { EnqueueIndexResponse, RepoSummary } from "@/types/api";
 
@@ -14,6 +14,7 @@ const repo = (id: string): RepoSummary => ({
   last_indexed_commit_sha: null,
   head_commit_sha: null,
   last_indexed_at: null,
+  auto_reindex: false,
 });
 
 const queued = (deduped = false): PromiseSettledResult<EnqueueIndexResponse> => ({
@@ -61,5 +62,34 @@ describe("indexReport", () => {
     const report = indexReport([repo("a"), repo("b")], [queued(), refused(new ApiError(401, "/x"))]);
     expect(report.slice(-2)).toEqual(SIGNED_OUT);
     expect(report[0]).toEqual({ type: "text", text: "Queued acme/a." });
+  });
+});
+
+describe("autoReindexReport", () => {
+  const done: PromiseSettledResult<void> = { status: "fulfilled", value: undefined };
+  const conflict = (message: string): PromiseRejectedResult => ({
+    status: "rejected",
+    reason: new ApiError(409, "/x", { code: "conflict", message }),
+  });
+
+  it("says what now keeps itself current, and shows it", () => {
+    expect(autoReindexReport([repo("a")], true, [done])).toEqual([
+      { type: "text", text: expect.stringContaining("acme/a will now re-index itself when its branch moves") },
+      { type: "repos", repoIds: ["a"] },
+    ]);
+    expect(autoReindexReport([repo("a"), repo("b")], false, [done, done])[0]).toEqual({
+      type: "text",
+      text: expect.stringContaining("acme/a and acme/b will no longer re-index on their own"),
+    });
+  });
+
+  it("gives the server's reason once, without a doubled stop", () => {
+    const report = autoReindexReport([repo("a"), repo("b")], true, [
+      conflict("conflict: index this repository first"),
+      conflict("conflict: index this repository first"),
+    ]);
+    expect(report).toEqual([
+      { type: "text", text: "Couldn't turn automatic re-indexing on for acme/a and acme/b: index this repository first." },
+    ]);
   });
 });

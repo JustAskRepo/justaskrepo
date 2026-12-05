@@ -54,6 +54,10 @@ pub(crate) enum PromptIntent {
     Index {
         repository_ids: Vec<RepositoryId>,
     },
+    SetAutoReindex {
+        repository_ids: Vec<RepositoryId>,
+        enabled: bool,
+    },
     Install,
     Refresh,
     Ask {
@@ -137,6 +141,23 @@ pub(crate) fn resolve(tool: &str, args: &Value, prompt: &str, at: Situation<'_>)
             };
             PromptIntent::Index { repository_ids }
         }
+        "set_auto_reindex" => match args.get("enabled").and_then(Value::as_bool) {
+            Some(enabled) => PromptIntent::SetAutoReindex {
+                repository_ids: match text_arg("selection") {
+                    // A repository never indexed has nothing to keep current.
+                    Some("all") => repos
+                        .iter()
+                        .filter(|r| r.status != "never_indexed")
+                        .map(|r| r.id)
+                        .collect(),
+                    _ => or_focused(named()),
+                },
+                enabled,
+            },
+            None => PromptIntent::Reply {
+                text: "Should automatic re-indexing be on or off?".to_owned(),
+            },
+        },
         "install_app" => PromptIntent::Install,
         "refresh_repositories" => PromptIntent::Refresh,
         "ask_about_code" => PromptIntent::Ask {
@@ -262,6 +283,9 @@ ask_about_code. Follow-ups in a conversation are questions too.
 selection only when the user names a group: \"re-index everything\" is all, \"index the stale \
 ones\" is stale. \"Re-index\" or \"re-index it\" alone means the focused repository: no \
 selection and no names.
+- Having indexes re-index themselves from now on whenever their branch moves, or stopping \
+that: set_auto_reindex, with enabled true or false. \"Keep @x up to date\" turns it on; \
+\"re-index @x\" is index_repositories, a one-off.
 - Adding or connecting repositories: install_app. Syncing with GitHub or checking for new \
 commits: refresh_repositories.
 - Listing past conversations: show_history. Starting over: new_conversation.
@@ -394,6 +418,26 @@ mod tests {
                 repository_ids: vec![RepositoryId(2)]
             }
         );
+    }
+
+    #[test]
+    fn automatic_reindexing_needs_an_explicit_on_or_off() {
+        let set = |args| {
+            resolve(
+                "set_auto_reindex",
+                &args,
+                "",
+                at(&repos(), Some(RepositoryId(2))),
+            )
+        };
+        assert_eq!(
+            set(json!({ "enabled": false })),
+            PromptIntent::SetAutoReindex {
+                repository_ids: vec![RepositoryId(2)],
+                enabled: false
+            }
+        );
+        assert!(matches!(set(json!({})), PromptIntent::Reply { .. }));
     }
 
     #[test]

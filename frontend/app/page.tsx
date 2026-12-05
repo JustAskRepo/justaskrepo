@@ -62,7 +62,7 @@ const FEATURES = [
   {
     icon: IconBolt,
     title: "One-click connect",
-    body: "Sign in with GitHub, pick a repo, and it indexes itself. Push new code and the index keeps up automatically.",
+    body: "Sign in with GitHub, pick a repo, and it indexes itself. Turn on auto re-index and it keeps up with every push, re-embedding only what changed.",
   },
 ];
 

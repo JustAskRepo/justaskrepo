@@ -1,5 +1,7 @@
 use std::fmt;
 
+use chrono::{DateTime, TimeDelta, Utc};
+
 /// Attempts before a job that keeps dying is marked failed instead of re-queued.
 pub(crate) const MAX_ATTEMPTS: i32 = 3;
 
@@ -93,6 +95,43 @@ pub(crate) fn tracks_branch(git_ref: &str, branch: &str, is_default: bool) -> bo
         is_default
     } else {
         git_ref == branch
+    }
+}
+
+/// When a live index that follows its branch is re-indexed: once the branch
+/// has been quiet for `quiet`, or the index has been behind for `max_wait`,
+/// whichever comes first. The first lets a burst of pushes settle into one
+/// job; the second stops a branch that is never quiet from never being
+/// indexed.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ReindexPolicy {
+    pub(crate) quiet: TimeDelta,
+    pub(crate) max_wait: TimeDelta,
+}
+
+/// A live index that follows its branch and has fallen behind it. A time not
+/// known counts as long ago.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Lag {
+    pub(crate) head_moved_at: Option<DateTime<Utc>>,
+    pub(crate) stale_since: Option<DateTime<Utc>>,
+    /// When the repository's latest job was queued, if that job failed.
+    pub(crate) failed_job_at: Option<DateTime<Utc>>,
+}
+
+impl ReindexPolicy {
+    pub(crate) fn due(&self, lag: Lag, now: DateTime<Utc>) -> bool {
+        // A job already failed on this head, and another would fail the same
+        // way. Only a branch that moves past it is worth a new job; a cooldown
+        // would slow the loop down without ending it.
+        if let Some(failed) = lag.failed_job_at
+            && lag.head_moved_at.is_none_or(|moved| moved <= failed)
+        {
+            return false;
+        }
+        let waited =
+            |since: Option<DateTime<Utc>>, long: TimeDelta| since.is_none_or(|t| now - t >= long);
+        waited(lag.head_moved_at, self.quiet) || waited(lag.stale_since, self.max_wait)
     }
 }
 
@@ -207,6 +246,65 @@ mod tests {
         assert!(!tracks_branch("HEAD", "feature", false));
         assert!(tracks_branch("release", "release", false));
         assert!(!tracks_branch("release", "main", true));
+    }
+
+    mod reindex {
+        use super::*;
+
+        const POLICY: ReindexPolicy = ReindexPolicy {
+            quiet: TimeDelta::minutes(5),
+            max_wait: TimeDelta::minutes(60),
+        };
+
+        fn ago(now: DateTime<Utc>, minutes: i64) -> Option<DateTime<Utc>> {
+            Some(now - TimeDelta::minutes(minutes))
+        }
+
+        #[test]
+        fn waits_for_the_branch_to_go_quiet() {
+            let now = Utc::now();
+            let lag = |moved| Lag {
+                head_moved_at: ago(now, moved),
+                stale_since: ago(now, 20),
+                failed_job_at: None,
+            };
+            assert!(!POLICY.due(lag(4), now));
+            assert!(POLICY.due(lag(5), now));
+        }
+
+        #[test]
+        fn a_branch_that_never_goes_quiet_waits_no_longer_than_the_maximum() {
+            let now = Utc::now();
+            let lag = |stale| Lag {
+                head_moved_at: ago(now, 1),
+                stale_since: ago(now, stale),
+                failed_job_at: None,
+            };
+            assert!(!POLICY.due(lag(59), now));
+            assert!(POLICY.due(lag(60), now));
+        }
+
+        #[test]
+        fn a_head_a_job_failed_on_waits_for_the_branch_to_move_again() {
+            let now = Utc::now();
+            let failed_after_the_move = Lag {
+                head_moved_at: ago(now, 90),
+                stale_since: ago(now, 90),
+                failed_job_at: ago(now, 80),
+            };
+            assert!(!POLICY.due(failed_after_the_move, now));
+
+            let moved_since = Lag {
+                head_moved_at: ago(now, 10),
+                ..failed_after_the_move
+            };
+            assert!(POLICY.due(moved_since, now));
+        }
+
+        #[test]
+        fn unknown_times_count_as_long_ago() {
+            assert!(POLICY.due(Lag::default(), Utc::now()));
+        }
     }
 
     #[test]

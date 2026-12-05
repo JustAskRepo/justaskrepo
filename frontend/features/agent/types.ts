@@ -12,6 +12,8 @@ export type Intent =
   | { kind: "list"; filter: RepoFilter }
   | { kind: "status"; repoIds: string[] }
   | { kind: "index"; repoIds: string[]; confirmed: boolean }
+  /** Whether these indexes re-index themselves when their branch moves. */
+  | { kind: "autoReindex"; repoIds: string[]; enabled: boolean }
   | { kind: "install" }
   | { kind: "refresh" }
   | { kind: "ask"; repoIds: string[]; question: string }

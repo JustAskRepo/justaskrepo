@@ -118,7 +118,8 @@ Neither is a home for `utils`. Anything that fits neither belongs inside a modul
 > embeddings, Qdrant — from in-process workers (ADR-010), and answers `SearchCodeQuery`.
 > `chat` stores conversations and streams grounded answers over SSE; the stream route
 > composes `chat`, `installations` and `indexing` (ADR-011). `indexing` marks an index
-> `stale` when its branch has moved on (ADR-010 §6). `POST /api/chat/intents` turns a prompt
+> `stale` when its branch has moved on, and re-indexes it on its own where that was turned
+> on (ADR-010 §6). `POST /api/chat/intents` turns a prompt
 > into an intent the client acts on (ADR-012). Nothing subscribes to
 > `ConversationCreatedEvent` yet.
 >

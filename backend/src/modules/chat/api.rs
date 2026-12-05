@@ -348,6 +348,11 @@ pub enum PromptIntentResponse {
     Index {
         repository_ids: Vec<RepositoryId>,
     },
+    /// Turn automatic re-indexing on or off for these repositories.
+    SetAutoReindex {
+        repository_ids: Vec<RepositoryId>,
+        enabled: bool,
+    },
     Install,
     Refresh,
     Ask {

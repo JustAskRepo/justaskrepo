@@ -38,6 +38,8 @@ export interface RepoSummary {
   /** Where the indexed branch was last seen; differs from the indexed commit when stale. */
   head_commit_sha: string | null;
   last_indexed_at: string | null;
+  /** Re-indexes itself when its branch moves; only ever true with an index. */
+  auto_reindex: boolean;
 }
 
 /** Summary of an index job, embedded in repo status responses. */
@@ -60,6 +62,8 @@ export interface RepoStatus {
   /** Where the indexed branch was last seen; differs from the indexed commit when stale. */
   head_commit_sha: string | null;
   last_indexed_at: string | null;
+  /** Re-indexes itself when its branch moves. */
+  auto_reindex: boolean;
   last_index_job: IndexJob | null;
 }
 
@@ -116,6 +120,7 @@ export type WireIntent =
   | { kind: "list"; filter: "all" | "indexed" | "never_indexed" | "stale" | "failed" | "indexing" | "attention" }
   | { kind: "status"; repository_ids: string[] }
   | { kind: "index"; repository_ids: string[] }
+  | { kind: "set_auto_reindex"; repository_ids: string[]; enabled: boolean }
   | { kind: "install" }
   | { kind: "refresh" }
   | { kind: "ask"; repository_ids: string[]; question: string }

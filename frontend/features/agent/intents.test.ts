@@ -16,6 +16,7 @@ function repo(id: string, fullName: string, status: IndexStatus = "indexed"): Re
     last_indexed_commit_sha: null,
     head_commit_sha: null,
     last_indexed_at: null,
+    auto_reindex: false,
   };
 }
 
@@ -26,6 +27,10 @@ describe("fromWire", () => {
     [{ kind: "list", filter: "stale" }, { kind: "list", filter: "stale" }],
     [{ kind: "status", repository_ids: ["1"] }, { kind: "status", repoIds: ["1"] }],
     [{ kind: "index", repository_ids: ["1"] }, { kind: "index", repoIds: ["1"], confirmed: false }],
+    [
+      { kind: "set_auto_reindex", repository_ids: ["1"], enabled: true },
+      { kind: "autoReindex", repoIds: ["1"], enabled: true },
+    ],
     [{ kind: "ask", repository_ids: ["1"], question: "how?" }, { kind: "ask", repoIds: ["1"], question: "how?" }],
     [{ kind: "new_chat" }, { kind: "newChat" }],
     [{ kind: "open_conversation", conversation_id: "c1" }, { kind: "openChat", conversationId: "c1" }],
@@ -42,7 +47,7 @@ describe("fromWire", () => {
   });
 
   it("returns null for a kind it does not know", () => {
-    expect(fromWire({ kind: "set_auto_reindex" } as unknown as WireIntent)).toBeNull();
+    expect(fromWire({ kind: "retry_answer" } as unknown as WireIntent)).toBeNull();
   });
 });
 
@@ -63,6 +68,11 @@ describe("parseIntent", () => {
     ["index @acme/api", { kind: "index", repoIds: ["1"], confirmed: false }],
     ["re-index stale", { kind: "index", repoIds: ["2"], confirmed: false }],
     ["reindex everything", { kind: "index", repoIds: ["1", "2", "3"], confirmed: false }],
+    ["keep @api up to date", { kind: "autoReindex", repoIds: ["1"], enabled: true }],
+    ["turn on auto re-index", { kind: "autoReindex", repoIds: ["2"], enabled: true }],
+    ["stop auto-reindexing @api", { kind: "autoReindex", repoIds: ["1"], enabled: false }],
+    ["turn off automatic reindexing for everything", { kind: "autoReindex", repoIds: ["1", "2"], enabled: false }],
+    ["auto reindex @api", { kind: "say", text: "Should automatic re-indexing be on or off?" }],
     ["status of @api", { kind: "status", repoIds: ["1"] }],
     ["list my repos", { kind: "list", filter: "all" }],
     ["which ones are stale", { kind: "list", filter: "stale" }],
