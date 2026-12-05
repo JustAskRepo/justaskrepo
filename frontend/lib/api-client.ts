@@ -126,14 +126,8 @@ export function getRepoStatus(repoId: string): Promise<RepoStatus> {
 }
 
 /** POST /api/repositories/:id/index. */
-export function startIndexing(
-  repoId: string,
-  body: { mode?: "full" | "incremental"; force?: boolean } = {},
-): Promise<EnqueueIndexResponse> {
-  return request<EnqueueIndexResponse>(`/repositories/${repoId}/index`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+export function startIndexing(repoId: string): Promise<EnqueueIndexResponse> {
+  return request<EnqueueIndexResponse>(`/repositories/${repoId}/index`, { method: "POST" });
 }
 
 /**

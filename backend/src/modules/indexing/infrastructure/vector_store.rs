@@ -2,10 +2,14 @@
 // repository, installation and job (the generation), and retrieval filters on
 // the live generation (ADR-010 decision 4).
 
+use std::collections::HashMap;
+
 use qdrant_client::qdrant::{
     Condition, CreateCollectionBuilder, CreateFieldIndexCollectionBuilder, DeletePointsBuilder,
-    Distance, FieldType, Filter, PointStruct, QueryPointsBuilder, ScoredPoint, UpsertPointsBuilder,
-    VectorParamsBuilder,
+    DenseVector, Distance, FieldType, Filter, PayloadIncludeSelector, PointId, PointStruct,
+    QueryPointsBuilder, RetrievedPoint, ScoredPoint, ScrollPointsBuilder, UpsertPointsBuilder,
+    VectorParamsBuilder, vector_output::Vector, vectors_output::VectorsOptions,
+    with_payload_selector::SelectorOptions,
 };
 use qdrant_client::{Payload, Qdrant};
 use serde_json::json;
@@ -85,35 +89,47 @@ pub(in crate::modules::indexing) struct Generation {
     pub(in crate::modules::indexing) commit_sha: String,
 }
 
+/// A chunk ready to store: its vector, and the hash that vector was made from.
+pub(in crate::modules::indexing) struct Embedded<'a> {
+    pub(in crate::modules::indexing) chunk: &'a Chunk,
+    pub(in crate::modules::indexing) content_hash: &'a str,
+    pub(in crate::modules::indexing) vector: Vec<f32>,
+}
+
 pub(in crate::modules::indexing) async fn upsert(
     qdrant: &Qdrant,
     collection: &str,
     generation: &Generation,
-    chunks: &[Chunk],
-    vectors: Vec<Vec<f32>>,
+    embedded: Vec<Embedded<'_>>,
 ) -> Result<(), AppError> {
-    let points = chunks
-        .iter()
-        .zip(vectors)
-        .map(|(chunk, vector)| {
-            let payload = json!({
-                "repository_id": generation.repository_id.0,
-                "installation_id": generation.installation_id.0,
-                "job_id": generation.job_id.to_string(),
-                "commit_sha": generation.commit_sha,
-                "path": chunk.path,
-                "language": chunk.language,
-                "start_line": chunk.start_line,
-                "end_line": chunk.end_line,
-                "text": chunk.text,
-            });
-            let payload = Payload::try_from(payload).map_err(AppError::internal)?;
-            Ok(PointStruct::new(
-                point_id(generation.job_id, chunk).to_string(),
-                vector,
-                payload,
-            ))
-        })
+    let points = embedded
+        .into_iter()
+        .map(
+            |Embedded {
+                 chunk,
+                 content_hash,
+                 vector,
+             }| {
+                let payload = json!({
+                    "repository_id": generation.repository_id.0,
+                    "installation_id": generation.installation_id.0,
+                    "job_id": generation.job_id.to_string(),
+                    "commit_sha": generation.commit_sha,
+                    "path": chunk.path,
+                    "language": chunk.language,
+                    "start_line": chunk.start_line,
+                    "end_line": chunk.end_line,
+                    "text": chunk.text,
+                    "content_hash": content_hash,
+                });
+                let payload = Payload::try_from(payload).map_err(AppError::internal)?;
+                Ok(PointStruct::new(
+                    point_id(generation.job_id, chunk).to_string(),
+                    vector,
+                    payload,
+                ))
+            },
+        )
         .collect::<Result<Vec<_>, AppError>>()?;
 
     qdrant
@@ -121,6 +137,54 @@ pub(in crate::modules::indexing) async fn upsert(
         .await
         .map_err(unavailable)?;
     Ok(())
+}
+
+/// Points per scroll request when reading a generation back.
+const SCROLL_PAGE: u32 = 512;
+
+/// One generation's vectors, by the content hash each was made from, so a new
+/// generation can copy the ones whose chunk has not changed. A point stored
+/// without a hash, by a job that predates them, is left out and its chunk
+/// embedded again.
+pub(in crate::modules::indexing) async fn vectors_by_hash(
+    qdrant: &Qdrant,
+    collection: &str,
+    job_id: IndexJobId,
+) -> Result<HashMap<String, Vec<f32>>, AppError> {
+    let mut vectors = HashMap::new();
+    let mut offset: Option<PointId> = None;
+    loop {
+        let mut request = ScrollPointsBuilder::new(collection)
+            .filter(Filter::must([Condition::matches(
+                "job_id",
+                job_id.to_string(),
+            )]))
+            .limit(SCROLL_PAGE)
+            .with_payload(SelectorOptions::Include(PayloadIncludeSelector {
+                fields: vec!["content_hash".to_owned()],
+            }))
+            .with_vectors(true);
+        if let Some(offset) = offset.take() {
+            request = request.offset(offset);
+        }
+        let page = qdrant.scroll(request).await.map_err(unavailable)?;
+        vectors.extend(page.result.into_iter().filter_map(hashed_vector));
+        match page.next_page_offset {
+            Some(next) => offset = Some(next),
+            None => return Ok(vectors),
+        }
+    }
+}
+
+fn hashed_vector(point: RetrievedPoint) -> Option<(String, Vec<f32>)> {
+    let hash = point.payload.get("content_hash")?.as_str()?.clone();
+    match point.vectors?.vectors_options? {
+        VectorsOptions::Vector(output) => match output.into_vector() {
+            Vector::Dense(DenseVector { data }) => Some((hash, data)),
+            _ => None,
+        },
+        VectorsOptions::Vectors(_) => None,
+    }
 }
 
 /// Deletes every generation of a repository except `keep` — not only the one
@@ -276,6 +340,71 @@ mod tests {
             point_id(job, &chunk("src/a.rs", 1, 9)),
             point_id(job, &chunk("src/a.rs", 1, 9))
         );
+    }
+
+    /// A collection of its own on the local server from docker-compose.dev.yml.
+    async fn scratch_collection() -> Result<(Qdrant, String), AppError> {
+        let qdrant = Qdrant::from_url("http://localhost:6334")
+            .api_key("local-dev-key")
+            .build()
+            .map_err(AppError::internal)?;
+        let collection = format!("justaskrepo_test_{}", Uuid::new_v4().simple());
+        ensure_collection(&qdrant, &collection, 4).await?;
+        Ok((qdrant, collection))
+    }
+
+    fn cosine(a: &[f32], b: &[f32]) -> f32 {
+        let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+        let norm = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        dot / (norm(a) * norm(b))
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Qdrant from docker-compose.dev.yml"]
+    async fn a_generation_reads_back_by_content_hash_across_pages() -> Result<(), AppError> {
+        let (qdrant, collection) = scratch_collection().await?;
+        let generation = |job_id| Generation {
+            job_id,
+            repository_id: RepositoryId(1),
+            installation_id: InstallationId(1),
+            commit_sha: "abc".to_owned(),
+        };
+        let (live, other) = (IndexJobId(Uuid::new_v4()), IndexJobId(Uuid::new_v4()));
+        let lines = 1..=(SCROLL_PAGE as usize + 88);
+        let chunks: Vec<Chunk> = lines.clone().map(|n| chunk("src/a.rs", n, n)).collect();
+        let hashes: Vec<String> = lines.map(|n| format!("hash-{n}")).collect();
+        let vector = |n: usize| vec![n as f32, 1.0, 0.0, 0.0];
+
+        let written = chunks
+            .iter()
+            .zip(&hashes)
+            .map(|(chunk, hash)| Embedded {
+                chunk,
+                content_hash: hash,
+                vector: vector(chunk.start_line),
+            })
+            .collect();
+        upsert(&qdrant, &collection, &generation(live), written).await?;
+        let stray = Embedded {
+            chunk: &chunks[0],
+            content_hash: "elsewhere",
+            vector: vector(0),
+        };
+        upsert(&qdrant, &collection, &generation(other), vec![stray]).await?;
+
+        let found = vectors_by_hash(&qdrant, &collection, live).await;
+        qdrant
+            .delete_collection(&collection)
+            .await
+            .map_err(AppError::internal)?;
+        let found = found?;
+
+        assert_eq!(found.len(), chunks.len());
+        assert!(!found.contains_key("elsewhere"));
+        // Cosine collections store vectors normalised: the direction survives.
+        let seventh = found.get("hash-7").map(|v| cosine(v, &vector(7)));
+        assert!(seventh.is_some_and(|c| c > 0.999_99), "{seventh:?}");
+        Ok(())
     }
 
     #[test]

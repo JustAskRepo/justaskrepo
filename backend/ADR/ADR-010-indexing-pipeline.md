@@ -14,7 +14,7 @@ while it does so. It is the first module whose work is long-running (minutes, no
 milliseconds), spends a rate-limited external API, and holds private source code outside
 GitHub.
 
-Five questions had real alternatives.
+Six questions had real alternatives.
 
 ## Decision
 
@@ -39,8 +39,12 @@ auto-indexing and a user pressing the button at the same moment therefore produc
 **3. Source is fetched as a tarball from the GitHub REST API at a pinned commit.**
 
 The branch head is resolved to a SHA first (`GET /repos/{repo}/commits/{branch}`), then
-`GET /repos/{repo}/tarball/{sha}` is streamed to a temporary directory and unpacked, using
-the installation token from `installations`' `GetInstallationTokenQuery` (ADR-009 §5).
+`GET /repos/{repo}/tarball/{sha}` is downloaded to a temporary file and read one entry at a
+time, keeping only indexable files. Nothing is unpacked to disk. The request uses the
+installation token from `installations`' `GetInstallationTokenQuery` (ADR-009 §5).
+
+Every job fetches the whole commit, a re-index included. What a re-index saves is
+embedding, not downloading (decision 4).
 
 **4. One Qdrant collection, with an index generation per job.**
 
@@ -48,6 +52,21 @@ Every point carries `repository_id` and `job_id` in its payload. `repository_ind
 .current_job_id` in Postgres names the live generation; retrieval filters on it. A re-index
 writes a complete new generation, flips `current_job_id` in one row update, then deletes
 the previous generation's points.
+
+A re-index writes every chunk but embeds only the ones that changed:
+
+- **The hash:** each point stores a `content_hash`, SHA-256 over an embedding-scheme
+  version, the model, the dimensions and the exact text embedded. That text is the path and
+  the chunk, without line numbers; the lines stay in the payload for citations.
+- **The lookup:** before embedding, the job reads the live generation's vectors by hash,
+  once, in pages of 512.
+- **The copy:** a chunk whose hash is there gets that vector. The rest are embedded in full
+  batches.
+- **The fallback:** with no live generation, or one that cannot be read, every chunk is
+  embedded.
+
+`index_jobs.reused_count` records how many vectors a job copied, and the status endpoint
+returns it with the chunk count.
 
 **5. Workers run in-process, a fixed number of them, polling.**
 
@@ -124,8 +143,11 @@ race; a unique index cannot.
 | What lands on disk | working tree plus `.git` | working tree only |
 | Pinning | clone a branch, then read its SHA — two moments that can disagree | the SHA is resolved first and the archive is that exact commit |
 
-The cost is that incremental indexing (diffing two commits) will need the compare API
-rather than local git. That is a later problem, and the compare API answers it directly.
+Re-indexing doesn't diff commits either, though the compare API would make that possible.
+The compare API lists at most 300 changed files. An index kept current by applying diffs
+is also only as right as the events it saw: one missed push and it drifts for good.
+Comparing content hashes with the live generation (decision 4) is right whatever happened
+in between, at the cost of downloading the whole commit again.
 
 **Generations over delete-then-write (4).** Deleting a repository's points before writing
 new ones leaves a window — the whole length of the job — in which questions about that
@@ -135,6 +157,17 @@ re-index is invisible until it completes, and a failed one changes nothing.
 One collection rather than one per repository, because Qdrant's guidance for many small
 tenants is a shared collection with a payload index, and per-repository collections would
 make collection management part of every install and uninstall.
+
+**Copying vectors by content hash (4)** is how incremental indexers usually avoid repeat
+work; LangChain's indexing API, for one, skips documents whose hash it has seen. Embedding
+is the slow, rate-limited, paid step, and fetching and chunking are not. Copying into a new
+generation, rather than patching the live one in place, keeps the guarantees above: a
+re-index is still invisible until it completes, and a failed one changes nothing.
+
+- **Line numbers stay out of the hash** so an edit near the top of a file leaves the
+  chunks below it reusable.
+- **The lookup happens once per job, not per batch.** Per-batch lookups would split the
+  misses across more Gemini requests, and requests are what the API limits.
 
 **In-process workers (5)** because there is one binary (ARCHITECTURE.md §1.1) and the
 extraction path in §10 already names `indexing` as the first module to move out. When it
@@ -169,6 +202,17 @@ every commit.
 - **Positive:** No `git` binary in the image and no token in a URL.
 - **Positive:** A job re-queued after a stall can be neither duplicated nor wiped by the
   attempt it replaced.
+- **Positive:** Re-indexing an unchanged repository makes no embedding calls, and an edit
+  re-embeds only the chunks it touched.
+- **Negative:** A job holds the live generation's vectors in memory while it runs. That is
+  about 46 MB at the 15,000-chunk limit with 768 dimensions (15,000 × 768 × 4 bytes), and
+  grows with either setting.
+- **Negative:** Qdrant normalises vectors in a cosine collection, so a copied vector is the
+  normalised form of the one Gemini returned. Cosine search ranks them the same.
+- **Negative:** Changing the model, the dimensions or the shape of the embedded text makes
+  every hash miss, so the next index of each repository embeds everything again.
+- **Mitigation:** `EMBEDDING_SCHEME` must be bumped when the embedded text changes shape. A
+  test pins one hash and fails until it is.
 - **Negative:** A retry indexes the commit chosen when the job first ran, which may be
   behind the branch by then. Head tracking reports the result as stale.
 - **Negative:** Polling adds up to one poll interval of latency between enqueue and start.
@@ -188,8 +232,12 @@ every commit.
 
 - `indexing` moves out of the main process (ARCHITECTURE.md §10).
 - Job volume makes polling a visible delay, or Postgres a contention point.
-- Incremental indexing is built, which revisits decision 3.
+- Repositories big enough that downloading the whole commit dominates a re-index, which
+  would make fetching only changed files worth the drift risk (decision 3).
+- Holding a generation's vectors in memory becomes a problem, through a much higher
+  `INDEXING_MAX_CHUNKS` or dimension count. Looking hashes up per batch trades that memory
+  for more Gemini requests.
 - Retrieval quality needs more than one vector per chunk (hybrid search), which revisits
   the payload shape in decision 4.
 - Users ask for indexes that follow their branch automatically, which turns decision 6's
-  report into a trigger (opt-in auto re-index, then incremental indexing).
+  report into a trigger (an opt-in auto re-index, which decision 4 makes cheap).

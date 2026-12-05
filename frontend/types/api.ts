@@ -47,6 +47,9 @@ export interface IndexJob {
   current_stage: JobStage | null;
   /** Live progress percentage sourced from Valkey (0–100). */
   pct?: number;
+  /** Chunks stored, and how many kept their vector from the index replaced; set once it succeeds. */
+  chunk_count: number | null;
+  reused_count: number | null;
 }
 
 /** GET /repositories/:id/status. */

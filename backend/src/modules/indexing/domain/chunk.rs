@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use sha2::{Digest, Sha256};
+
 /// Upper bound on one chunk's text. Gemini embeddings accept about 2,048
 /// tokens; at roughly four characters a token this leaves headroom for the
 /// path header every chunk is embedded with.
@@ -174,14 +176,33 @@ pub(crate) struct Chunk {
     pub(crate) text: String,
 }
 
+/// Bumped whenever the shape of what gets embedded changes, so a vector made
+/// from the old shape is never reused for the new one.
+const EMBEDDING_SCHEME: u32 = 1;
+
 impl Chunk {
     /// What gets embedded: the path travels with the code, because "where is
     /// the session store" is answered as much by a file name as by its body.
+    /// Line numbers stay out, so an edit above a chunk leaves its vector
+    /// reusable; citations read them from the payload.
     pub(crate) fn embedding_input(&self) -> String {
-        format!(
-            "{} (lines {}-{})\n\n{}",
-            self.path, self.start_line, self.end_line, self.text
-        )
+        format!("{}\n\n{}", self.path, self.text)
+    }
+
+    /// Names the vector this chunk embeds to. The same input under the same
+    /// model and size embeds the same, so a re-index copies the vector of a
+    /// chunk whose hash it already has instead of asking for it again.
+    pub(crate) fn content_hash(&self, model: &str, dimensions: u64) -> String {
+        let digest = Sha256::new()
+            .chain_update(format!("{EMBEDDING_SCHEME}\0{model}\0{dimensions}\0"))
+            .chain_update(self.embedding_input())
+            .finalize();
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        digest
+            .iter()
+            .flat_map(|b| [DIGITS[usize::from(b >> 4)], DIGITS[usize::from(b & 0xf)]])
+            .map(char::from)
+            .collect()
     }
 }
 
@@ -328,6 +349,48 @@ mod tests {
                 start_line: 1,
                 end_line: 40
             }]
+        );
+    }
+
+    fn chunk(path: &str, start_line: usize, text: &str) -> Chunk {
+        Chunk {
+            path: path.to_owned(),
+            language: "rust",
+            start_line,
+            end_line: start_line + text.lines().count() - 1,
+            text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_hash_is_pinned_so_a_new_embedding_shape_must_bump_the_scheme() {
+        assert_eq!(
+            chunk("src/a.rs", 1, "fn a() {}").content_hash("model", 768),
+            "66498f144e15573500e5bc3c9fa0f8b1aeeddde40838493c85dab06c319b47c5"
+        );
+    }
+
+    #[test]
+    fn the_hash_changes_with_anything_that_changes_the_vector() {
+        let base = chunk("src/a.rs", 1, "fn a() {}");
+        let hash = base.content_hash("model", 768);
+        assert_ne!(
+            chunk("src/a.rs", 1, "fn b() {}").content_hash("model", 768),
+            hash
+        );
+        assert_ne!(
+            chunk("src/b.rs", 1, "fn a() {}").content_hash("model", 768),
+            hash
+        );
+        assert_ne!(base.content_hash("other", 768), hash);
+        assert_ne!(base.content_hash("model", 1536), hash);
+    }
+
+    #[test]
+    fn a_chunk_pushed_down_the_file_keeps_its_hash() {
+        assert_eq!(
+            chunk("src/a.rs", 40, "fn a() {}").content_hash("model", 768),
+            chunk("src/a.rs", 1, "fn a() {}").content_hash("model", 768)
         );
     }
 

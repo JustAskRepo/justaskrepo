@@ -252,8 +252,10 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
             const what = targets.length > 1 ? plural(targets.length, "repository") : targets[0].full_name;
             return [{
               type: "confirm",
-              prompt: `Re-index ${what}? This re-embeds the code and uses API quota.`,
-              action: "Re-index",
+              prompt: rebuilds
+                ? `Re-index ${what}? Unchanged code keeps its embeddings; only what changed uses API quota.`
+                : `Index ${what}? This embeds the code and uses API quota.`,
+              action: rebuilds ? "Re-index" : "Index",
               then: { ...intent, confirmed: true },
               state: "pending",
             }];

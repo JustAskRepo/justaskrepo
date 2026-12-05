@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT DISTINCT ON (repository_id)\n            id, repository_id, installation_id, full_name, git_ref, status, stage, attempts,\n            commit_sha\n        FROM index_jobs\n        WHERE repository_id = ANY($1)\n        ORDER BY repository_id, created_at DESC\n        ",
+  "query": "\n        SELECT DISTINCT ON (repository_id)\n            id, repository_id, installation_id, full_name, git_ref, status, stage, attempts,\n            commit_sha, chunk_count, reused_count\n        FROM index_jobs\n        WHERE repository_id = ANY($1)\n        ORDER BY repository_id, created_at DESC\n        ",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,28 @@
             "name": "commit_sha"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "chunk_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "index_jobs",
+            "name": "chunk_count"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "reused_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "index_jobs",
+            "name": "reused_count"
+          }
+        }
       }
     ],
     "parameters": {
@@ -117,8 +139,10 @@
       false,
       true,
       false,
+      true,
+      true,
       true
     ]
   },
-  "hash": "d4ee80107e26c808122bd9a53d6626869d23f084ae342fd393ca103da41091fd"
+  "hash": "1ab4e9d203dcdfcca7884644294969f56c3743230a932edc1fa88600220348bf"
 }

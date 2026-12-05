@@ -4,6 +4,8 @@
 // because only here is it known what the user should be told. The upstream
 // error is logged alongside.
 
+use std::collections::HashMap;
+
 use crate::{
     infrastructure::AppContext,
     modules::installations::{GetInstallationTokenQuery, handle_get_installation_token},
@@ -14,7 +16,7 @@ use crate::modules::indexing::domain::chunk::Chunk;
 use crate::modules::indexing::domain::job::{FailureReason, JobStage};
 use crate::modules::indexing::infrastructure::gemini_embedder::{Embedder, MAX_BATCH, TaskType};
 use crate::modules::indexing::infrastructure::job_repository::{self, JobRecord};
-use crate::modules::indexing::infrastructure::vector_store::{self, Generation};
+use crate::modules::indexing::infrastructure::vector_store::{self, Embedded, Generation};
 use crate::modules::indexing::infrastructure::{code_chunker, github_source, progress_store};
 
 use super::keep_alive::KeepAlive;
@@ -23,6 +25,8 @@ pub(super) enum Outcome {
     Completed {
         commit_sha: String,
         chunks: usize,
+        /// Chunks whose vector was copied from the index this one replaces.
+        reused: usize,
     },
     /// This attempt lost its lease mid-run: an uninstall cancelled the job, or
     /// recovery gave it to a newer attempt. Nothing it wrote is live.
@@ -145,8 +149,22 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
         commit_sha: commit_sha.clone(),
     };
 
-    let batches = chunks.len().div_ceil(MAX_BATCH);
-    for (done, batch) in chunks.chunks(MAX_BATCH).enumerate() {
+    // Every chunk still goes into the new generation, but one whose content
+    // the live index already embedded gets a copy of that vector instead of a
+    // Gemini call (ADR-010 decision 3). Copies are written first and need no
+    // quota; the rest are embedded in full batches, since requests are what
+    // the API limits.
+    let known = known_vectors(job, ctx).await;
+    let (copied, fresh): (Vec<_>, Vec<_>) = chunks
+        .iter()
+        .map(|chunk| {
+            let hash = chunk.content_hash(&indexing.embedding_model, indexing.embedding_dimensions);
+            (chunk, hash)
+        })
+        .partition(|(_, hash)| known.contains_key(hash));
+
+    let mut stored = 0;
+    for batch in copied.chunks(MAX_BATCH).chain(fresh.chunks(MAX_BATCH)) {
         if !job_repository::heartbeat(lease, db)
             .await
             .map_err(because(FailureReason::Internal))?
@@ -154,29 +172,47 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
             return Ok(Outcome::Lost);
         }
 
-        let inputs: Vec<String> = batch.iter().map(Chunk::embedding_input).collect();
-        let vectors = embedder
-            .embed(&inputs, TaskType::Document)
-            .await
-            .map_err(because(FailureReason::EmbeddingUnavailable))?;
+        let reusable: Option<Vec<Vec<f32>>> = batch
+            .iter()
+            .map(|(_, hash)| known.get(hash).cloned())
+            .collect();
+        let vectors = match reusable {
+            Some(vectors) => vectors,
+            None => {
+                let inputs: Vec<String> = batch.iter().map(|(c, _)| c.embedding_input()).collect();
+                embedder
+                    .embed(&inputs, TaskType::Document)
+                    .await
+                    .map_err(because(FailureReason::EmbeddingUnavailable))?
+            }
+        };
+        let embedded = batch
+            .iter()
+            .zip(vectors)
+            .map(|((chunk, hash), vector)| Embedded {
+                chunk,
+                content_hash: hash,
+                vector,
+            })
+            .collect();
         vector_store::upsert(
             &indexing.qdrant,
             &indexing.collection,
             &generation,
-            batch,
-            vectors,
+            embedded,
         )
         .await
         .map_err(because(FailureReason::StorageUnavailable))?;
 
-        progress_store::put(job.id, batch_pct(done + 1, batches), &ctx.valkey).await;
+        stored += batch.len();
+        progress_store::put(job.id, batch_pct(stored, chunks.len()), &ctx.valkey).await;
     }
 
     // ── storing: make the new generation live ───────────────────────────────
     if !advance(job, JobStage::Storing, ctx).await? {
         return Ok(Outcome::Lost);
     }
-    let live = job_repository::complete(job, &commit_sha, chunks.len(), db)
+    let live = job_repository::complete(job, &commit_sha, chunks.len(), copied.len(), db)
         .await
         .map_err(because(FailureReason::Internal))?;
     if !live {
@@ -200,7 +236,30 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
     Ok(Outcome::Completed {
         commit_sha,
         chunks: chunks.len(),
+        reused: copied.len(),
     })
+}
+
+/// The live index's vectors by content hash. Empty when there is no live
+/// index or it cannot be read; every chunk is then embedded, which costs
+/// quota but is never wrong.
+async fn known_vectors(job: &JobRecord, ctx: &AppContext) -> HashMap<String, Vec<f32>> {
+    let live = match job_repository::current_generations(&[job.repository_id.0], &ctx.db).await {
+        Ok(live) => live,
+        Err(error) => {
+            tracing::warn!(%error, "could not find the live index; embedding every chunk");
+            return HashMap::new();
+        }
+    };
+    let Some((_, live_job)) = live.into_iter().next() else {
+        return HashMap::new();
+    };
+    vector_store::vectors_by_hash(&ctx.indexing.qdrant, &ctx.indexing.collection, live_job)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read the live index; embedding every chunk");
+            HashMap::new()
+        })
 }
 
 /// `false` when the lease is gone.
@@ -214,6 +273,7 @@ async fn advance(
         .map_err(because(FailureReason::Internal))
 }
 
+/// Progress once `done` of `total` chunks are stored.
 fn batch_pct(done: usize, total: usize) -> u8 {
     let span = usize::from(EMBEDDED_PCT - CHUNKED_PCT);
     let pct = usize::from(CHUNKED_PCT) + span * done / total.max(1);

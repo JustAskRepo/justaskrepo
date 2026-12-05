@@ -53,6 +53,8 @@ pub(crate) fn summarise(
             status: j.status.as_str(),
             stage: j.stage.map(|s| s.as_str()),
             pct: None,
+            chunk_count: j.chunk_count.and_then(|n| u32::try_from(n).ok()),
+            reused_count: j.reused_count.and_then(|n| u32::try_from(n).ok()),
         }),
     }
 }

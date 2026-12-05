@@ -29,6 +29,9 @@ pub(in crate::modules::indexing) struct JobRecord {
     pub(in crate::modules::indexing) attempt: i32,
     /// Set once the first attempt resolves the ref; every retry indexes it.
     pub(in crate::modules::indexing) commit_sha: Option<String>,
+    /// Chunks stored, and how many of them reused a vector, once it succeeds.
+    pub(in crate::modules::indexing) chunk_count: Option<i32>,
+    pub(in crate::modules::indexing) reused_count: Option<i32>,
 }
 
 impl JobRecord {
@@ -68,6 +71,8 @@ struct JobRow {
     stage: Option<String>,
     attempts: i32,
     commit_sha: Option<String>,
+    chunk_count: Option<i32>,
+    reused_count: Option<i32>,
 }
 
 impl TryFrom<JobRow> for JobRecord {
@@ -87,6 +92,8 @@ impl TryFrom<JobRow> for JobRecord {
             stage: row.stage.as_deref().and_then(JobStage::parse),
             attempt: row.attempts,
             commit_sha: row.commit_sha,
+            chunk_count: row.chunk_count,
+            reused_count: row.reused_count,
         })
     }
 }
@@ -128,7 +135,7 @@ pub(in crate::modules::indexing) async fn active_job(
         JobRow,
         r#"
         SELECT id, repository_id, installation_id, full_name, git_ref, status, stage, attempts,
-            commit_sha
+            commit_sha, chunk_count, reused_count
         FROM index_jobs
         WHERE repository_id = $1 AND status IN ('queued', 'running')
         "#,
@@ -152,7 +159,7 @@ pub(in crate::modules::indexing) async fn latest_jobs(
         r#"
         SELECT DISTINCT ON (repository_id)
             id, repository_id, installation_id, full_name, git_ref, status, stage, attempts,
-            commit_sha
+            commit_sha, chunk_count, reused_count
         FROM index_jobs
         WHERE repository_id = ANY($1)
         ORDER BY repository_id, created_at DESC
@@ -244,7 +251,7 @@ pub(in crate::modules::indexing) async fn claim_next(
             LIMIT 1
         )
         RETURNING id, repository_id, installation_id, full_name, git_ref, status, stage, attempts,
-            commit_sha
+            commit_sha, chunk_count, reused_count
         "#
     )
     .fetch_optional(db)
@@ -325,20 +332,24 @@ pub(in crate::modules::indexing) async fn complete(
     job: &JobRecord,
     commit_sha: &str,
     chunk_count: usize,
+    reused_count: usize,
     db: &PgPool,
 ) -> Result<bool, AppError> {
     let chunk_count = i32::try_from(chunk_count).map_err(AppError::internal)?;
+    let reused_count = i32::try_from(reused_count).map_err(AppError::internal)?;
     let mut tx = db.begin().await.map_err(AppError::internal)?;
 
     let finished = sqlx::query!(
         r#"
         UPDATE index_jobs
-        SET status = 'succeeded', stage = NULL, chunk_count = $3, finished_at = now()
+        SET status = 'succeeded', stage = NULL, chunk_count = $3, reused_count = $4,
+            finished_at = now()
         WHERE id = $1 AND attempts = $2 AND status = 'running'
         "#,
         job.id.0,
         job.attempt,
-        chunk_count
+        chunk_count,
+        reused_count
     )
     .execute(&mut *tx)
     .await
@@ -763,6 +774,8 @@ mod tests {
             stage: Some(JobStage::Embedding),
             attempt: 1,
             commit_sha: Some(commit.to_owned()),
+            chunk_count: None,
+            reused_count: None,
         })
     }
 
@@ -790,7 +803,7 @@ mod tests {
         let job = running_job(&db, repository_id, installation_id, &sha('b')).await?;
 
         record_pushed_head(repository_id, Some(&sha('a')), &sha('c'), &db).await?;
-        assert!(complete(&job, &sha('b'), 1, &db).await?);
+        assert!(complete(&job, &sha('b'), 1, 0, &db).await?);
 
         assert_eq!(head(&db, repository_id).await?, (Some(sha('c')), false));
         Ok(())
@@ -804,10 +817,28 @@ mod tests {
         live_index(&db, repository_id, installation_id, &sha('a'), &sha('a')).await?;
         let job = running_job(&db, repository_id, installation_id, &sha('b')).await?;
 
-        assert!(complete(&job, &sha('b'), 1, &db).await?);
+        assert!(complete(&job, &sha('b'), 1, 0, &db).await?);
 
         // Unchecked even so: the sweep confirms where the branch is now.
         assert_eq!(head(&db, repository_id).await?, (Some(sha('b')), false));
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn a_finished_job_reports_how_many_vectors_it_reused() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let (repository_id, installation_id) = (RepositoryId(unique()), InstallationId(unique()));
+        let job = running_job(&db, repository_id, installation_id, &sha('b')).await?;
+
+        assert!(complete(&job, &sha('b'), 19, 17, &db).await?);
+
+        let latest = latest_jobs(&[repository_id.0], &db).await?;
+        let counts: Vec<_> = latest
+            .iter()
+            .map(|j| (j.chunk_count, j.reused_count))
+            .collect();
+        assert_eq!(counts, [(Some(19), Some(17))]);
         Ok(())
     }
 
@@ -885,10 +916,10 @@ mod tests {
         assert!(!set_stage(first.lease(), JobStage::Embedding, &db).await?);
         assert!(!set_commit(first.lease(), &sha('b'), &db).await?);
         assert!(!fail(first.lease(), FailureReason::Internal, &db).await?);
-        assert!(!complete(&first, &sha('a'), 1, &db).await?);
+        assert!(!complete(&first, &sha('a'), 1, 0, &db).await?);
 
         assert!(heartbeat(second.lease(), &db).await?);
-        assert!(complete(&second, &sha('a'), 1, &db).await?);
+        assert!(complete(&second, &sha('a'), 1, 0, &db).await?);
         assert_eq!(status(job_id, &db).await?, Some(JobStatus::Succeeded));
         assert_eq!(
             current_generations(&[repository_id.0], &db).await?,

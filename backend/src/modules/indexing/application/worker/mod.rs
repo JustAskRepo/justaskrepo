@@ -69,8 +69,12 @@ async fn next(ctx: &AppContext) -> Result<Option<JobRecord>, AppError> {
 #[tracing::instrument(skip_all, fields(job_id = %job.id, repository = %job.full_name))]
 async fn process(job: JobRecord, ctx: &AppContext) {
     match pipeline::run(&job, ctx).await {
-        Ok(Outcome::Completed { commit_sha, chunks }) => {
-            tracing::info!(%commit_sha, chunks, "repository indexed");
+        Ok(Outcome::Completed {
+            commit_sha,
+            chunks,
+            reused,
+        }) => {
+            tracing::info!(%commit_sha, chunks, reused, "repository indexed");
             ctx.events
                 .publish(RepoIndexedEvent::new(
                     job.repository_id,

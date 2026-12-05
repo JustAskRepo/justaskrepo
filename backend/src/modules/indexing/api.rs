@@ -79,7 +79,9 @@ pub async fn run_workers(ctx: &AppContext) -> Vec<JoinHandle<()>> {
 // ─── Commands ────────────────────────────────────────────────────────────────
 
 // handle_index_repo──────────────────────────────────────────────────────────
-/// Queues a full index of one repository.
+/// Queues an index of one repository. The job writes every chunk of the
+/// commit, copying the vector of each one the live index already embedded
+/// (ADR-010 decision 4).
 ///
 /// **It performs no authorization.** The caller has established that the work
 /// is permitted: the HTTP route checks the repository is one
@@ -231,6 +233,10 @@ pub struct IndexJobSummary {
     /// 0–100. Only `GetIndexStatusQuery` fills this; the list leaves it out
     /// rather than make one Valkey read per row.
     pub pct: Option<u8>,
+    /// Chunks stored, and how many of them kept the vector the replaced index
+    /// had instead of being embedded again. Set once the job succeeds.
+    pub chunk_count: Option<u32>,
+    pub reused_count: Option<u32>,
 }
 
 /// `status` is one of `never_indexed`, `queued`, `indexing`, `indexed`,

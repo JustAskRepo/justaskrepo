@@ -191,8 +191,7 @@ struct EnqueueIndexResponse {
     deduped: bool,
 }
 
-/// `202 Accepted`: the job is queued, not done. The body the frontend may send
-/// (`mode`, `force`) is ignored — every job is a full index for now.
+/// `202 Accepted`: the job is queued, not done.
 async fn index_repository(
     State(ctx): State<AppContext>,
     Path(id): Path<i64>,
@@ -239,6 +238,8 @@ struct IndexJob {
     current_stage: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pct: Option<u8>,
+    chunk_count: Option<u32>,
+    reused_count: Option<u32>,
 }
 
 async fn repository_status(
@@ -266,6 +267,8 @@ async fn repository_status(
             status: job.status,
             current_stage: job.stage,
             pct: job.pct,
+            chunk_count: job.chunk_count,
+            reused_count: job.reused_count,
         }),
     }))
 }
