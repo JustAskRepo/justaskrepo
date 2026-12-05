@@ -20,8 +20,9 @@ import { followReply, isFinal, type FollowedReply } from "@/features/chat/stream
 import { branchFor, confirmReply, fromWire, matchesFilter, parseIntent } from "@/features/agent/intents";
 import { SIGNED_OUT, autoReindexReport, failure, indexReport, plural, text } from "@/features/agent/replies";
 import { nextId, pendingConfirm, reducer, toTurns } from "@/features/agent/thread";
+import { withConversation } from "@/features/agent/url";
 import type { Block, Intent } from "@/features/agent/types";
-import type { RepoSummary } from "@/types/api";
+import type { ConversationDetail, RepoSummary } from "@/types/api";
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
@@ -39,13 +40,23 @@ export interface AgentDeps {
   reposError: Error | null;
   refresh: () => Promise<RepoSummary[] | null>;
   reload: () => Promise<RepoSummary[] | null>;
+  /** A conversation to reopen on load: the one the URL names. */
+  restoreConversationId?: string | null;
 }
 
 /** Owns the thread and turns each prompt into an intent, then into a reply. */
-export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
+export function useAgent({ repos, reposError, refresh, reload, restoreConversationId = null }: AgentDeps) {
   const [turns, dispatch] = useReducer(reducer, []);
   const [contextRepoId, setContextRepoId] = useState<string | null>(null);
   const conversation = useRef<{ id: string; repoIds: string[] } | null>(null);
+  /** The open conversation, mirrored into the URL so a reload reopens it. */
+  const setConversation = useCallback((next: { id: string; repoIds: string[] } | null) => {
+    conversation.current = next;
+    const href = withConversation(window.location.href, next?.id ?? null);
+    if (href !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+      window.history.replaceState(null, "", href);
+    }
+  }, []);
   // Prompts can be sent before the repo list arrives; the reply acts on
   // whatever has arrived by the time it is ready, not on what the closure saw.
   const latest = useRef({ repos, reposError, turns });
@@ -100,7 +111,7 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
         }
         throw err;
       }
-      conversation.current = { id: sent.conversation_id, repoIds: known };
+      setConversation({ id: sent.conversation_id, repoIds: known });
 
       dispatch({
         type: "settle",
@@ -110,15 +121,14 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
       follow(id, { url: sent.stream_url, conversationId: sent.conversation_id, replyId: sent.reply_id });
       return null;
     },
-    [follow],
+    [follow, setConversation],
   );
 
-  /** Replaces the thread with a stored conversation. Throws when it can't be read. */
-  const loadConversation = useCallback(
-    async (conversationId: string) => {
-      const detail = await getConversation(conversationId);
+  /** Replaces the thread with a stored conversation. */
+  const showConversation = useCallback(
+    (detail: ConversationDetail) => {
       const repoIds = detail.repositories.map((r) => r.repository_id);
-      conversation.current = { id: detail.id, repoIds };
+      setConversation({ id: detail.id, repoIds });
       setContextRepoId(repoIds.length === 1 ? repoIds[0] : null);
       closeStreams();
       const turns = toTurns(detail);
@@ -136,7 +146,13 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
         }
       }
     },
-    [closeStreams, follow],
+    [closeStreams, follow, setConversation],
+  );
+
+  /** Reads a stored conversation and shows it. Throws when it can't be read. */
+  const loadConversation = useCallback(
+    async (conversationId: string) => showConversation(await getConversation(conversationId)),
+    [showConversation],
   );
 
   /** What a failed open says. A conversation that is gone leaves every history list too. */
@@ -184,6 +200,22 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
     },
     [loadConversation, openFailed],
   );
+
+  // A reload reopens the conversation it left, once. One that has gone since
+  // says so and leaves the URL.
+  const restored = useRef(false);
+  useEffect(() => {
+    // Only what the URL said on arrival: it names every conversation opened after.
+    if (restored.current) return;
+    restored.current = true;
+    if (!restoreConversationId) return;
+    const id = nextId();
+    dispatch({ type: "push", turn: { id, role: "agent", blocks: [], busy: true } });
+    getConversation(restoreConversationId).then(showConversation, (err: unknown) => {
+      setConversation(null);
+      dispatch({ type: "settle", id, blocks: openFailed(restoreConversationId, err) });
+    });
+  }, [restoreConversationId, showConversation, openFailed, setConversation]);
 
   const respond = useCallback(
     async (id: string, intent: Intent, all: RepoSummary[]): Promise<Block[]> => {
@@ -239,7 +271,7 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
           return [text(intent.everywhere ? "Signed out everywhere." : "Signed out.")];
         }
         case "newChat":
-          conversation.current = null;
+          setConversation(null);
           return [text("Fresh conversation. What do you want to know?")];
         case "openChat":
           try {
@@ -278,7 +310,7 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
           }
           dispatch({ type: "forget", conversationId: target });
           if (conversation.current?.id !== target) return [text("Deleted.")];
-          conversation.current = null;
+          setConversation(null);
           setContextRepoId(null);
           closeStreams();
           dispatch({ type: "keep", id });
@@ -334,7 +366,7 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
         }
       }
     },
-    [refresh, reload, loadConversation, openFailed, closeStreams],
+    [refresh, reload, loadConversation, openFailed, closeStreams, setConversation],
   );
 
   const run = useCallback(

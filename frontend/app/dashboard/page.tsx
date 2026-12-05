@@ -1,5 +1,7 @@
 "use client";
 
+import { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import AmbientBackground from "@/components/ambient-background";
 import AppNav from "@/components/app-nav";
 import PromptBar from "@/features/agent/PromptBar";
@@ -9,6 +11,7 @@ import WorkspaceStatus from "@/features/agent/WorkspaceStatus";
 import { useAgent } from "@/features/agent/useAgent";
 import { useRepos } from "@/features/repos/useRepos";
 import AccountOrb from "@/features/session/AccountOrb";
+import { CONVERSATION_PARAM } from "@/features/agent/url";
 
 /**
  * The app is one conversation. Everything the old dashboard did by clicking —
@@ -17,12 +20,24 @@ import AccountOrb from "@/features/session/AccountOrb";
  * redirect lands here.
  */
 export default function DashboardPage() {
+  // `useSearchParams` in a static export needs a Suspense boundary (frontend rule 4).
+  return (
+    <Suspense>
+      <Dashboard />
+    </Suspense>
+  );
+}
+
+function Dashboard() {
   const { repos, error, refresh, reload, progress } = useRepos();
+  // Read once: the agent keeps the URL in step from here on.
+  const restoreConversationId = useSearchParams().get(CONVERSATION_PARAM);
   const { turns, submit, decide, openConversation, contextRepoId, setContextRepoId } = useAgent({
     repos,
     reposError: error,
     refresh,
     reload,
+    restoreConversationId,
   });
 
   return (
