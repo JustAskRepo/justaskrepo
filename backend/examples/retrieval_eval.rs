@@ -27,7 +27,8 @@ use justaskrepo::shared_kernel::types::RepositoryId;
 #[derive(Deserialize)]
 struct QuestionSet {
     repository: String,
-    repository_id: i64,
+    /// GitHub's id for the repository; `null` until the App can see it.
+    repository_id: Option<i64>,
     commit: String,
     questions: Vec<Question>,
 }
@@ -271,7 +272,12 @@ async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let ctx = AppContext::new(&AppConfig::from_env()?).await?;
-    let repository_id = RepositoryId(set.repository_id);
+    let repository_id = RepositoryId(set.repository_id.with_context(|| {
+        format!(
+            "{} has no repository_id yet: install the App on it and fill it in",
+            set.repository
+        )
+    })?);
 
     let status = handle_get_index_status(GetIndexStatusQuery { repository_id }, &ctx).await?;
     let indexed_commit = status.last_indexed_commit_sha;

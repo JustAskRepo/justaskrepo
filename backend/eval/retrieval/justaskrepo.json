@@ -1,0 +1,355 @@
+{
+  "repository": "JustAskRepo/justaskrepo",
+  "repository_id": null,
+  "branch": "dev",
+  "commit": "f97b69943d5be4d938019b946c306a3a772fc638",
+  "note": "Labels are line ranges in that commit. A retrieved chunk counts as relevant when it overlaps a range, so the labels survive changes to chunking.",
+  "questions": [
+    {
+      "id": "webhook-signature",
+      "kind": "concept",
+      "question": "How is a webhook checked to really come from GitHub?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/webhooks/domain/signature.rs", "lines": [22, 55] }
+      ]
+    },
+    {
+      "id": "duplicate-deliveries",
+      "kind": "concept",
+      "question": "How are webhook deliveries that GitHub sends twice handled?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/webhooks/infrastructure/delivery_store.rs", "lines": [21, 46] }
+      ]
+    },
+    {
+      "id": "dead-workers",
+      "kind": "concept",
+      "question": "What happens to an indexing job whose worker died?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/indexing/infrastructure/job_repository.rs", "lines": [216, 240] }
+      ]
+    },
+    {
+      "id": "reuse-embeddings",
+      "kind": "concept",
+      "question": "How does re-indexing avoid paying again for code that didn't change?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/indexing/application/worker/pipeline.rs", "lines": [251, 268] },
+        { "path": "backend/src/modules/indexing/domain/chunk.rs", "lines": [204, 215] }
+      ]
+    },
+    {
+      "id": "session-sliding",
+      "kind": "concept",
+      "question": "How does a session's idle timeout get extended?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/auth/application/queries/get_session.rs", "lines": [14, 39] }
+      ]
+    },
+    {
+      "id": "oauth-state",
+      "kind": "concept",
+      "question": "How does the OAuth callback know the login started here?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/auth/infrastructure/oauth_state_store.rs", "lines": [21, 37] }
+      ]
+    },
+    {
+      "id": "auto-reindex-due",
+      "kind": "concept",
+      "question": "When is an index that follows its branch due for re-indexing?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/indexing/domain/job.rs", "lines": [120, 132] }
+      ]
+    },
+    {
+      "id": "chunk-boundaries",
+      "kind": "concept",
+      "question": "How are source files cut into chunks along their syntax?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/indexing/infrastructure/code_chunker.rs", "lines": [44, 81] }
+      ]
+    },
+    {
+      "id": "chunk-size",
+      "kind": "concept",
+      "question": "What limits how big a chunk can get?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/indexing/domain/chunk.rs", "lines": [232, 270] }
+      ]
+    },
+    {
+      "id": "stream-reading",
+      "kind": "concept",
+      "question": "How does the frontend read an answer while it is being written?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "frontend/features/chat/stream.ts", "lines": [69, 108] }
+      ]
+    },
+    {
+      "id": "sse-parse",
+      "kind": "concept",
+      "question": "How are server-sent events parsed?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "frontend/features/chat/sse.ts", "lines": [10, 51] }
+      ]
+    },
+    {
+      "id": "routing-fallback",
+      "kind": "concept",
+      "question": "What happens when the server is too slow to say what a prompt is asking for?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "frontend/features/agent/useAgent.ts", "lines": [431, 438] }
+      ]
+    },
+    {
+      "id": "uninstall-conversations",
+      "kind": "concept",
+      "question": "What happens to conversations when the App is uninstalled?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/chat/application/events/on_installation_removed.rs", "lines": [10, 15] },
+        { "path": "backend/src/modules/chat/infrastructure/conversation_repository.rs", "lines": [481, 499] }
+      ]
+    },
+    {
+      "id": "rate-limit-count",
+      "kind": "concept",
+      "question": "How does the rate limiter count requests?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/infrastructure/rate_limiter.rs", "lines": [35, 47] }
+      ]
+    },
+    {
+      "id": "answer-prompt",
+      "kind": "concept",
+      "question": "Where is the prompt for an answer put together from the retrieved code?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/chat/domain/prompt.rs", "lines": [44, 74] }
+      ]
+    },
+    {
+      "id": "prompt-history",
+      "kind": "concept",
+      "question": "How does the prompt box recall earlier prompts?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "frontend/features/agent/promptHistory.ts", "lines": [18, 44] }
+      ]
+    },
+    {
+      "id": "token-cache",
+      "kind": "concept",
+      "question": "How are installation tokens cached?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/installations/infrastructure/installation_token_cache.rs", "lines": [43, 124] }
+      ]
+    },
+    {
+      "id": "graceful-shutdown",
+      "kind": "concept",
+      "question": "How does the server shut down cleanly?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/main.rs", "lines": [152, 184] },
+        { "path": "backend/src/main.rs", "lines": [98, 98] }
+      ]
+    },
+    {
+      "id": "record-branch-head",
+      "kind": "identifier",
+      "question": "What does handle_record_branch_head do?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/indexing/application/commands/record_branch_head.rs", "lines": [9, 27] }
+      ]
+    },
+    {
+      "id": "stale-after-check",
+      "kind": "identifier",
+      "question": "Where is INDEXING_STALE_AFTER_SECS validated?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/infrastructure/config.rs", "lines": [339, 345] }
+      ]
+    },
+    {
+      "id": "with-statuses",
+      "kind": "identifier",
+      "question": "What does withStatuses do?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "frontend/features/repos/progress.ts", "lines": [28, 56] }
+      ]
+    },
+    {
+      "id": "repo-installed-published",
+      "kind": "identifier",
+      "question": "Where is RepoInstalledEvent published?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/installations/application/commands/sync_installation.rs", "lines": [82, 94] }
+      ]
+    },
+    {
+      "id": "branch-choice",
+      "kind": "identifier",
+      "question": "What is BranchChoice?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/indexing/api.rs", "lines": [106, 117] }
+      ]
+    },
+    {
+      "id": "delivery-header",
+      "kind": "identifier",
+      "question": "Where is the X-GitHub-Delivery header read?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/infrastructure/http/routes/webhooks.rs", "lines": [43, 43] }
+      ]
+    },
+    {
+      "id": "retrieval-text",
+      "kind": "identifier",
+      "question": "What does retrieval_text return?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/chat/domain/prompt.rs", "lines": [78, 83] }
+      ]
+    },
+    {
+      "id": "embedding-scheme",
+      "kind": "identifier",
+      "question": "What is EMBEDDING_SCHEME for?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/indexing/domain/chunk.rs", "lines": [204, 215] }
+      ]
+    },
+    {
+      "id": "from-wire",
+      "kind": "identifier",
+      "question": "What does fromWire do?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "frontend/features/agent/intents.ts", "lines": [15, 46] }
+      ]
+    },
+    {
+      "id": "host-cookie",
+      "kind": "identifier",
+      "question": "Where is the __Host- cookie prefix checked?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/infrastructure/config.rs", "lines": [411, 418] }
+      ]
+    },
+    {
+      "id": "claim-next",
+      "kind": "identifier",
+      "question": "What does claim_next return?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/indexing/infrastructure/job_repository.rs", "lines": [246, 271] }
+      ]
+    },
+    {
+      "id": "max-chunk-chars",
+      "kind": "identifier",
+      "question": "What is MAX_CHUNK_CHARS?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "backend/src/modules/indexing/domain/chunk.rs", "lines": [8, 8] }
+      ]
+    },
+    {
+      "id": "follow-signature-mismatch",
+      "kind": "follow_up",
+      "question": "And what happens when it doesn't match?",
+      "earlier_questions": ["How is a webhook checked to really come from GitHub?"],
+      "relevant": [
+        { "path": "backend/src/modules/webhooks/domain/signature.rs", "lines": [22, 55] }
+      ]
+    },
+    {
+      "id": "follow-token-replaced",
+      "kind": "follow_up",
+      "question": "When does a cached one get replaced?",
+      "earlier_questions": ["How are installation tokens cached?"],
+      "relevant": [
+        { "path": "backend/src/modules/installations/infrastructure/installation_token_cache.rs", "lines": [21, 21] },
+        { "path": "backend/src/modules/installations/infrastructure/installation_token_cache.rs", "lines": [84, 101] }
+      ]
+    },
+    {
+      "id": "follow-repo-progress",
+      "kind": "follow_up",
+      "question": "How does it show indexing progress?",
+      "earlier_questions": ["Which component lists the repositories in a reply?"],
+      "relevant": [
+        { "path": "frontend/features/agent/RepoRows.tsx", "lines": [8, 37] }
+      ]
+    },
+    {
+      "id": "follow-job-crash",
+      "kind": "follow_up",
+      "question": "What if it crashes halfway through?",
+      "earlier_questions": ["How does a worker claim an indexing job?"],
+      "relevant": [
+        { "path": "backend/src/modules/indexing/infrastructure/job_repository.rs", "lines": [216, 240] }
+      ]
+    },
+    {
+      "id": "follow-delete-conversation",
+      "kind": "follow_up",
+      "question": "How is one deleted?",
+      "earlier_questions": ["Where are conversations stored?"],
+      "relevant": [
+        { "path": "backend/src/modules/chat/infrastructure/conversation_repository.rs", "lines": [464, 478] }
+      ]
+    },
+    {
+      "id": "follow-router-slow",
+      "kind": "follow_up",
+      "question": "What if that takes too long?",
+      "earlier_questions": ["How does the app decide what a prompt is asking for?"],
+      "relevant": [
+        { "path": "frontend/features/agent/useAgent.ts", "lines": [431, 438] }
+      ]
+    },
+    {
+      "id": "follow-auto-reindex-on",
+      "kind": "follow_up",
+      "question": "How is it turned on for a repository?",
+      "earlier_questions": ["What does automatic re-indexing do?"],
+      "relevant": [
+        { "path": "backend/src/modules/indexing/application/commands/set_auto_reindex.rs", "lines": [8, 20] }
+      ]
+    },
+    {
+      "id": "follow-cookie-cleared",
+      "kind": "follow_up",
+      "question": "And how is it cleared?",
+      "earlier_questions": ["How is the session cookie set after login?"],
+      "relevant": [
+        { "path": "backend/src/infrastructure/http/routes/auth.rs", "lines": [244, 252] }
+      ]
+    }
+  ]
+}
