@@ -103,18 +103,21 @@ Neither is a home for `utils`. Anything that fits neither belongs inside a modul
 
 | Module | Owns | Emits Events | Listens To |
 | --- | --- | --- | --- |
-| `auth` | User identity, sessions, GitHub tokens | `UserAuthenticatedEvent`, `UserSessionsRevokedEvent` | `RepoUninstalledEvent` (revoke sessions on uninstall) |
+| `auth` | User identity, sessions, GitHub tokens | `UserAuthenticatedEvent`, `UserSessionsRevokedEvent` | `RepoUninstalledEvent` (revoke sessions on uninstall); called by `webhooks` when a user revokes the App's authorization |
 | `installations` | GitHub App installations, per-user repository access, installation tokens | `RepoInstalledEvent`, `RepoUninstalledEvent`, `InstallationRemovedEvent`, `InstallationRepoRemovedEvent`, `RepoAccessRevokedEvent` (ADR-009 §6) | — (called by the composition root, ADR-009) |
 | `indexing` | Index jobs, live index per repository and the branch head it is measured against, chunks and vectors in Qdrant (ADR-010) | `RepoIndexedEvent`, `IndexingFailedEvent` | `RepoInstalledEvent` (queue a job), `InstallationRemovedEvent` and `InstallationRepoRemovedEvent` (purge) |
 | `chat` | Conversations, messages, prompt assembly, Gemini generation (ADR-011), prompt routing (ADR-012) | `ConversationCreatedEvent` | `InstallationRemovedEvent`, `InstallationRepoRemovedEvent`, `RepoAccessRevokedEvent` (delete the conversations each names) |
-| `webhooks` | Raw webhook parsing, HMAC verification, dispatch | — | — (routes to other modules, ADR-004) |
+| `webhooks` | Raw webhook parsing, HMAC verification, dedupe by delivery id (Valkey, 3 days), dispatch | — | — (routes to other modules, ADR-004) |
 
 > This table is the design, not the build state. `auth` is complete and emits both of its
 > events. `installations` serves the install link, reconciles a user's grants at login,
 > answers the post-login redirect, backs `GET /api/repositories`, mints installation tokens
 > for repository I/O, and now publishes both of its events from the webhook path.
-> `webhooks` exists and dispatches the `installation` and `installation_repositories`
-> families, and `push` to `indexing`'s `RecordBranchHeadCommand`. `indexing` runs jobs end to end — tarball fetch, Tree-sitter chunking, Gemini
+> `webhooks` exists and dispatches the `installation`, `installation_repositories` and
+> `repository` families (a re-sync), `github_app_authorization.revoked` to `auth`, and
+> `push` to `indexing`'s `RecordBranchHeadCommand`. A delivery id it has handled is
+> acknowledged and skipped; one that failed is forgotten so it can be redelivered by hand
+> from the App's settings, since GitHub does not redeliver on its own. `indexing` runs jobs end to end — tarball fetch, Tree-sitter chunking, Gemini
 > embeddings, Qdrant — from in-process workers (ADR-010), and answers `SearchCodeQuery`.
 > `chat` stores conversations and streams grounded answers over SSE; the stream route
 > composes `chat`, `installations` and `indexing` (ADR-011). `indexing` marks an index

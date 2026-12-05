@@ -51,9 +51,11 @@ async fn github(
     )
     .await?;
 
-    // Both outcomes are 2xx. GitHub retries non-2xx on a schedule, so an event
-    // we chose not to act on must still be accepted or it comes back forever.
-    // Anything that *is* worth retrying leaves through `AppError` instead.
+    // Both outcomes are 2xx: an event we chose not to act on, or a delivery we
+    // already handled, is not a failure. GitHub does not redeliver failed
+    // deliveries on its own; a failure that `AppError` reports shows up as
+    // failed in the App's delivery log, where it can be redelivered by hand,
+    // and the freshness sweep catches up with anything a lost push missed.
     Ok(match outcome {
         WebhookResponse::Handled => StatusCode::NO_CONTENT,
         WebhookResponse::Ignored => StatusCode::ACCEPTED,

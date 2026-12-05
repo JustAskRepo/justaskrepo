@@ -8,7 +8,8 @@ use secrecy::SecretString;
 use tokio::task::JoinHandle;
 
 use crate::modules::auth::application::commands::{
-    complete_github_login, revoke_all_sessions, revoke_session, start_github_login,
+    complete_github_login, revoke_all_sessions, revoke_github_authorization, revoke_session,
+    start_github_login,
 };
 use crate::modules::auth::application::events::on_repo_uninstalled;
 use crate::modules::auth::application::queries::{get_session, get_user_profile};
@@ -150,6 +151,31 @@ pub async fn handle_revoke_all_sessions(
     ctx: &AppContext,
 ) -> Result<(), AppError> {
     revoke_all_sessions::run(cmd, ctx.valkey.clone(), ctx.events.clone()).await
+}
+
+// handle_revoke_github_authorization─────────────────────────────────────────
+/// GitHub reported that a user revoked this App's authorization
+/// (`github_app_authorization.revoked`). The user is named by GitHub id because
+/// that is all the webhook carries.
+#[derive(Debug)]
+pub struct RevokeGithubAuthorizationCommand {
+    pub github_id: GitHubId,
+}
+
+/// `known_user` is false when that account never signed in here, which is not
+/// an error: there was nothing to end.
+#[derive(Debug)]
+pub struct RevokeGithubAuthorizationResponse {
+    pub known_user: bool,
+}
+
+#[tracing::instrument(skip(ctx))]
+pub async fn handle_revoke_github_authorization(
+    cmd: RevokeGithubAuthorizationCommand,
+    ctx: &AppContext,
+) -> Result<RevokeGithubAuthorizationResponse, AppError> {
+    revoke_github_authorization::run(cmd, ctx.valkey.clone(), ctx.db.clone(), ctx.events.clone())
+        .await
 }
 
 // ─── Queries ─────────────────────────────────────────────────────────────────

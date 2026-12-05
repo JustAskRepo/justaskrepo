@@ -2,7 +2,7 @@ use serde::Deserialize;
 
 use crate::shared_kernel::{
     error::AppError,
-    types::{InstallationId, RepositoryId},
+    types::{GitHubId, InstallationId, RepositoryId},
 };
 
 /// The only part of any `installation*` payload this module reads.
@@ -19,6 +19,18 @@ struct InstallationEnvelope {
 
 #[derive(Deserialize)]
 struct InstallationRef {
+    id: i64,
+}
+
+/// `github_app_authorization` names the user who revoked it, and nothing else.
+#[derive(Deserialize)]
+struct AuthorizationEnvelope {
+    action: String,
+    sender: Sender,
+}
+
+#[derive(Deserialize)]
+struct Sender {
     id: i64,
 }
 
@@ -48,6 +60,8 @@ pub(in crate::modules::webhooks) enum WebhookChange {
     Sync(InstallationId),
     /// The installation is gone; nothing can be fetched.
     Removed(InstallationId),
+    /// A user withdrew the App's authorization to act for them.
+    AuthorizationRevoked(GitHubId),
     /// A branch moved from `previous_head_sha` to `head_sha`.
     BranchPushed {
         repository_id: RepositoryId,
@@ -56,6 +70,18 @@ pub(in crate::modules::webhooks) enum WebhookChange {
         previous_head_sha: Option<String>,
         head_sha: String,
     },
+}
+
+fn parse_authorization(body: &[u8]) -> Result<Option<WebhookChange>, AppError> {
+    let envelope: AuthorizationEnvelope = serde_json::from_slice(body).map_err(|error| {
+        tracing::warn!(%error, "github_app_authorization body did not parse");
+        AppError::Validation("unparseable webhook payload".to_owned())
+    })?;
+    Ok(
+        (envelope.action == "revoked").then_some(WebhookChange::AuthorizationRevoked(GitHubId(
+            envelope.sender.id,
+        ))),
+    )
 }
 
 /// A push moves one branch. Tag pushes and branch deletions move nothing an
@@ -83,18 +109,19 @@ fn parse_push(body: &[u8]) -> Result<Option<WebhookChange>, AppError> {
 /// Maps `(event, action)` onto what the owning module can be asked to do.
 ///
 /// `None` means "understood, nothing to do" — not an error. A webhook we choose
-/// to ignore must still be answered with a 2xx, or GitHub will retry it forever.
+/// to ignore is still answered with a 2xx, so the delivery log shows only real
+/// failures.
 pub(in crate::modules::webhooks) fn parse(
     event: &str,
     body: &[u8],
 ) -> Result<Option<WebhookChange>, AppError> {
-    if event == "push" {
-        return parse_push(body);
-    }
-    // Both event types carry the same `installation.id`, which is the only
-    // field either branch needs.
-    if event != "installation" && event != "installation_repositories" {
-        return Ok(None);
+    match event {
+        "push" => return parse_push(body),
+        "github_app_authorization" => return parse_authorization(body),
+        // All three carry the same `installation.id`, which is the only field
+        // any of them needs.
+        "installation" | "installation_repositories" | "repository" => {}
+        _ => return Ok(None),
     }
 
     let envelope: InstallationEnvelope = serde_json::from_slice(body).map_err(|error| {
@@ -112,7 +139,14 @@ pub(in crate::modules::webhooks) fn parse(
         // removed. `installation.suspend` is included on purpose — suspension
         // is a state to record, never a delete.
         ("installation", "created" | "suspend" | "unsuspend" | "new_permissions_accepted")
-        | ("installation_repositories", "added" | "removed") => Some(WebhookChange::Sync(id)),
+        | ("installation_repositories", "added" | "removed")
+        // A repository renamed, deleted, moved to another owner, or made
+        // public or private changes what the installation can read, and how
+        // it is named, as surely as adding or removing it.
+        | (
+            "repository",
+            "renamed" | "deleted" | "transferred" | "edited" | "privatized" | "publicized",
+        ) => Some(WebhookChange::Sync(id)),
         (_, action) => {
             tracing::debug!(%event, %action, "webhook action not acted on");
             None
@@ -170,6 +204,31 @@ mod tests {
                 "installation_repositories.{action}"
             );
         }
+    }
+
+    #[test]
+    fn repository_changes_sync_the_installation() {
+        let expected = Some(WebhookChange::Sync(InstallationId(42)));
+        for action in ["renamed", "deleted", "transferred", "edited", "privatized"] {
+            assert_eq!(
+                parsed("repository", action),
+                expected,
+                "repository.{action}"
+            );
+        }
+        assert_eq!(parsed("repository", "archived"), None);
+    }
+
+    #[test]
+    fn a_revoked_authorization_names_its_user() {
+        let revoked = parse(
+            "github_app_authorization",
+            br#"{"action":"revoked","sender":{"id":99,"login":"someone"}}"#,
+        );
+        assert!(matches!(
+            revoked,
+            Ok(Some(WebhookChange::AuthorizationRevoked(GitHubId(99))))
+        ));
     }
 
     /// An event we do not handle is understood, not rejected — the route turns

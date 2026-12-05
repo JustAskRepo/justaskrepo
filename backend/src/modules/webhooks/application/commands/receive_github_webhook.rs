@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     infrastructure::{AppContext, context::WebhooksContext},
+    modules::auth::{RevokeGithubAuthorizationCommand, handle_revoke_github_authorization},
     modules::indexing::{RecordBranchHeadCommand, handle_record_branch_head},
     modules::installations::{
         RemoveInstallationCommand, SyncInstallationCommand, handle_remove_installation,
@@ -12,11 +13,13 @@ use crate::{
 };
 
 use crate::modules::webhooks::domain::signature;
+use crate::modules::webhooks::infrastructure::delivery_store;
 use crate::modules::webhooks::infrastructure::github_payloads::{self, WebhookChange};
 
 /// Verify, understand, dispatch. In that order, and the order is the security
 /// property: nothing about the payload is read until the signature over the raw
-/// bytes checks out.
+/// bytes checks out. Only then is the delivery id trusted enough to dedupe on,
+/// and a delivery that fails is forgotten so a redelivery runs it again.
 ///
 /// Calling another module's `api.rs` directly is what this module is *for*.
 /// ADR-004 carves out exactly this exception — a dispatcher is not a domain
@@ -38,6 +41,22 @@ pub(crate) async fn run(
         return Ok(WebhookResponse::Ignored);
     };
 
+    let delivery = cmd.delivery_id.trim();
+    if delivery.is_empty() {
+        return dispatch(change, ctx).await;
+    }
+    if !delivery_store::claim(delivery, &ctx.valkey).await {
+        tracing::info!("delivery already handled");
+        return Ok(WebhookResponse::Ignored);
+    }
+    let outcome = dispatch(change, ctx).await;
+    if outcome.is_err() {
+        delivery_store::release(delivery, &ctx.valkey).await;
+    }
+    outcome
+}
+
+async fn dispatch(change: WebhookChange, ctx: &AppContext) -> Result<WebhookResponse, AppError> {
     match change {
         WebhookChange::Sync(installation_id) => {
             let synced =
@@ -60,6 +79,20 @@ pub(crate) async fn run(
                 installation_id = installation_id.0,
                 affected_users = removed.affected_users,
                 "installation removed from webhook"
+            );
+        }
+        WebhookChange::AuthorizationRevoked(github_id) => {
+            let revoked = handle_revoke_github_authorization(
+                RevokeGithubAuthorizationCommand { github_id },
+                ctx,
+            )
+            .await?;
+            if !revoked.known_user {
+                return Ok(WebhookResponse::Ignored);
+            }
+            tracing::info!(
+                github_id = github_id.0,
+                "sessions ended: authorization revoked"
             );
         }
         WebhookChange::BranchPushed {

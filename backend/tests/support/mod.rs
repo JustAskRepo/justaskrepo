@@ -58,6 +58,18 @@ impl Stack {
         self.deliver(event, body, Some(sign(body.as_bytes()))).await
     }
 
+    /// Posts a signed delivery under a delivery id the test chooses, as a
+    /// redelivery from GitHub would arrive.
+    pub async fn webhook_with_id(
+        &self,
+        event: &str,
+        body: &str,
+        delivery_id: &str,
+    ) -> reqwest::Response {
+        self.post(event, body, Some(sign(body.as_bytes())), delivery_id)
+            .await
+    }
+
     /// Posts a delivery with whatever signature header the test chooses.
     pub async fn deliver(
         &self,
@@ -65,12 +77,23 @@ impl Stack {
         body: &str,
         signature: Option<String>,
     ) -> reqwest::Response {
+        self.post(event, body, signature, &Uuid::new_v4().to_string())
+            .await
+    }
+
+    async fn post(
+        &self,
+        event: &str,
+        body: &str,
+        signature: Option<String>,
+        delivery_id: &str,
+    ) -> reqwest::Response {
         let mut request = self
             .client
             .post(format!("{}/api/webhooks/github", self.base))
             .header("Content-Type", "application/json")
             .header("X-GitHub-Event", event)
-            .header("X-GitHub-Delivery", Uuid::new_v4().to_string())
+            .header("X-GitHub-Delivery", delivery_id)
             .body(body.to_owned());
         if let Some(signature) = signature {
             request = request.header("X-Hub-Signature-256", signature);

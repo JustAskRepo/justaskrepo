@@ -69,6 +69,35 @@ async fn a_push_that_skips_the_stored_head_is_left_for_the_sweep_to_verify() {
 
 #[tokio::test]
 #[ignore = "needs the local stack (docker-compose.dev.yml)"]
+async fn a_redelivered_push_is_acknowledged_and_skipped() {
+    let stack = start().await;
+    let repo = unique_id();
+    seed::live_index(stack.db(), repo, unique_id(), "tester/app", "aaaa").await;
+    let delivery = uuid::Uuid::new_v4().to_string();
+    let body = push(repo, "refs/heads/main", "aaaa", "bbbb");
+
+    assert_eq!(
+        stack
+            .webhook_with_id("push", &body, &delivery)
+            .await
+            .status(),
+        204
+    );
+    assert_eq!(
+        stack
+            .webhook_with_id("push", &body, &delivery)
+            .await
+            .status(),
+        202
+    );
+    assert_eq!(
+        read::head_sha(stack.db(), repo).await.as_deref(),
+        Some("bbbb")
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs the local stack (docker-compose.dev.yml)"]
 async fn a_push_to_another_branch_changes_nothing() {
     let stack = start().await;
     let repo = unique_id();

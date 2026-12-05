@@ -54,6 +54,13 @@ a read-only request inside that window costs one `GET` and no write.
 `delete_all_sessions` reads the index, deletes what it names, and `SREM`s exactly those
 ids — never `DEL` of the index key.
 
+Three things end all of a user's sessions: "sign out everywhere"
+(`RevokeAllSessionsCommand`), losing the last installation (`RepoUninstalledEvent`), and
+revoking the App's authorization on GitHub. The last arrives as a
+`github_app_authorization.revoked` webhook naming only a GitHub account, so `api.rs`
+takes it as `RevokeGithubAuthorizationCommand { github_id }`: an account that never signed
+in here is a success with `known_user: false`, not an error.
+
 **6. `__Host-` cookie + `SameSite=Lax` + an `Origin` check on unsafe methods, inside the
 session middleware. No CSRF token.**
 

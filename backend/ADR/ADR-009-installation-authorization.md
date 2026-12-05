@@ -204,7 +204,9 @@ trips per page render. Storing makes it one Postgres query, survives a GitHub ou
 gives `indexing` a stable repository id to key its work on.
 
 The re-fetch-rather-than-apply-deltas rule is not caution, it is correctness. Webhook
-delivery is at-least-once and unordered: the same `installation_repositories` event can
+delivery is unordered and can repeat (a delivery redelivered by hand, or by a proxy; the
+`X-GitHub-Delivery` dedupe catches only exact repeats, and GitHub does not redeliver a
+failure on its own): the same `installation_repositories` event can
 arrive twice, and a `.removed` can overtake the `.added` it followed. State computed by
 replaying deltas in arrival order is wrong in a way that is invisible until someone notices
 a repo that should not be there. Re-fetching is slower and immune to the entire class.

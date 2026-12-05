@@ -2,8 +2,9 @@
 //
 // This is the ONLY public surface of this module.
 //
-// The module is a dispatcher, not a domain module: it owns no data, publishes
-// no events, and answers no queries. Its single command turns a verified HTTP
+// The module is a dispatcher, not a domain module: it owns no data beyond the
+// ids of deliveries already handled, publishes no events, and answers no
+// queries. Its single command turns a verified HTTP
 // request into a call on whichever module owns the thing that changed.
 
 use axum::body::Bytes;
@@ -42,8 +43,8 @@ pub struct ReceiveGitHubWebhookCommand {
     pub body: Bytes,
 }
 
-/// Whether anything was done. Both are successes — an event we do not act on
-/// still has to be accepted, or GitHub retries it on a schedule forever.
+/// Whether anything was done. Both are successes: an event we do not act on,
+/// and a delivery already handled, are accepted rather than logged as failed.
 #[derive(Debug, PartialEq, Eq)]
 pub enum WebhookResponse {
     Handled,

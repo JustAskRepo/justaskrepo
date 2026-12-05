@@ -70,3 +70,17 @@ pub(in crate::modules::auth) async fn find_user_by_id(
         avatar_url: row.avatar_url,
     }))
 }
+
+/// `None` when this GitHub account never signed in here.
+#[tracing::instrument(skip_all, err)]
+pub(in crate::modules::auth) async fn find_user_id_by_github_id(
+    github_id: GitHubId,
+    db: &PgPool,
+) -> Result<Option<UserId>, AppError> {
+    let id = sqlx::query_scalar!(r#"SELECT id FROM users WHERE github_id = $1"#, github_id.0)
+        .fetch_optional(db)
+        .await
+        .map_err(AppError::internal)?;
+
+    Ok(id.map(UserId))
+}
