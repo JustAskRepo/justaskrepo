@@ -1,4 +1,7 @@
-use std::{collections::HashMap, convert::Infallible};
+use std::{
+    collections::{HashMap, HashSet},
+    convert::Infallible,
+};
 
 use axum::{
     Json, Router,
@@ -554,6 +557,30 @@ async fn get_conversation(
         &ctx,
     )
     .await?;
+
+    // Answers quote the code they were drawn from, so a conversation naming a
+    // repository this user can no longer see is as gone as one that never
+    // existed. The purge events normally delete it first; this covers an event
+    // the in-memory bus lost (ADR-011 decision 4).
+    let visible: HashSet<i64> = handle_list_user_repositories(
+        ListUserRepositoriesQuery {
+            user_id: user.user_id,
+        },
+        &ctx,
+    )
+    .await?
+    .into_iter()
+    .map(|r| r.repository_id.0)
+    .collect();
+    if !conversation
+        .repositories
+        .iter()
+        .all(|r| visible.contains(&r.repository_id.0))
+    {
+        return Err(AppError::NotFound {
+            resource: "conversation",
+        });
+    }
 
     Ok(Json(ConversationDetail {
         id: conversation.id.to_string(),

@@ -104,9 +104,9 @@ Neither is a home for `utils`. Anything that fits neither belongs inside a modul
 | Module | Owns | Emits Events | Listens To |
 | --- | --- | --- | --- |
 | `auth` | User identity, sessions, GitHub tokens | `UserAuthenticatedEvent`, `UserSessionsRevokedEvent` | `RepoUninstalledEvent` (revoke sessions on uninstall) |
-| `installations` | GitHub App installations, per-user repository access, installation tokens | `RepoInstalledEvent`, `RepoUninstalledEvent` | — (called by the composition root, ADR-009) |
-| `indexing` | Index jobs, live index per repository and the branch head it is measured against, chunks and vectors in Qdrant (ADR-010) | `RepoIndexedEvent`, `IndexingFailedEvent` | `RepoInstalledEvent` (queue a job), `RepoUninstalledEvent` (purge) |
-| `chat` | Conversations, messages, prompt assembly, Gemini generation (ADR-011), prompt routing (ADR-012) | `ConversationCreatedEvent` | `RepoUninstalledEvent` (delete that user's conversations about the installation) |
+| `installations` | GitHub App installations, per-user repository access, installation tokens | `RepoInstalledEvent`, `RepoUninstalledEvent`, `InstallationRemovedEvent`, `InstallationRepoRemovedEvent`, `RepoAccessRevokedEvent` (ADR-009 §6) | — (called by the composition root, ADR-009) |
+| `indexing` | Index jobs, live index per repository and the branch head it is measured against, chunks and vectors in Qdrant (ADR-010) | `RepoIndexedEvent`, `IndexingFailedEvent` | `RepoInstalledEvent` (queue a job), `InstallationRemovedEvent` and `InstallationRepoRemovedEvent` (purge) |
+| `chat` | Conversations, messages, prompt assembly, Gemini generation (ADR-011), prompt routing (ADR-012) | `ConversationCreatedEvent` | `InstallationRemovedEvent`, `InstallationRepoRemovedEvent`, `RepoAccessRevokedEvent` (delete the conversations each names) |
 | `webhooks` | Raw webhook parsing, HMAC verification, dispatch | — | — (routes to other modules, ADR-004) |
 
 > This table is the design, not the build state. `auth` is complete and emits both of its
@@ -128,12 +128,17 @@ Neither is a home for `utils`. Anything that fits neither belongs inside a modul
 > `installations`' data with `indexing`'s, zipped by repository id in the route handler. That route also refreshes before it reads —
 > two calls into one module, which a route may do and a module may not.
 >
-> **The bus carries three subscriptions.** `auth` listens for `RepoUninstalledEvent` and
-> revokes that user's sessions, which closes the uninstall-leaves-sessions-alive gap in
-> `AUTHENTICATION.md`. `indexing` queues a job on `RepoInstalledEvent` and purges an
-> installation's indexes on `RepoUninstalledEvent`. `installations`' and `webhooks`'
-> **Listens To** columns are empty permanently, by ADR-009 and ADR-004 respectively.
-> See §6.
+> **The bus carries seven subscriptions.**
+>
+> - **`auth`** listens for `RepoUninstalledEvent` and revokes that user's sessions. This
+>   closes the uninstall-leaves-sessions-alive gap in `AUTHENTICATION.md`.
+> - **`indexing`** queues a job on `RepoInstalledEvent`. It purges indexes on
+>   `InstallationRemovedEvent` and `InstallationRepoRemovedEvent`.
+> - **`chat`** deletes the conversations named by `InstallationRemovedEvent`,
+>   `InstallationRepoRemovedEvent` and `RepoAccessRevokedEvent`.
+>
+> `installations`' and `webhooks`' **Listens To** columns are empty permanently, by ADR-009
+> and ADR-004 respectively. See §6.
 
 ---
 

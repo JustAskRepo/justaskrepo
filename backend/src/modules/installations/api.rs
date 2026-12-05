@@ -28,7 +28,10 @@ use crate::{
 
 // ─── Events ──────────────────────────────────────────────────────────────────
 
-pub use crate::modules::installations::domain::events::{RepoInstalledEvent, RepoUninstalledEvent};
+pub use crate::modules::installations::domain::events::{
+    InstallationRemovedEvent, InstallationRepoRemovedEvent, RepoAccessRevokedEvent,
+    RepoInstalledEvent, RepoUninstalledEvent,
+};
 
 // ─── Subscriptions ───────────────────────────────────────────────────────────
 
@@ -176,8 +179,9 @@ pub async fn handle_refresh_user_installations(
 }
 
 // handle_remove_installation─────────────────────────────────────────────────
-/// The App was uninstalled. Drops the grant and announces every user who held
-/// access through it.
+/// The App was uninstalled. Drops the grant, announces the removal once
+/// (`InstallationRemovedEvent`), and announces every user who held access
+/// through it (`RepoUninstalledEvent`).
 ///
 /// Removing something already gone is success. GitHub redelivers, and an
 /// idempotent delete is what keeps a redelivery from becoming an error.

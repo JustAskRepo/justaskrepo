@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use chrono::Utc;
 use secrecy::SecretString;
 use sqlx::PgPool;
 
@@ -8,11 +9,15 @@ use crate::{
     modules::installations::api::{
         LinkUserInstallationsCommand, LinkUserInstallationsResponse, RemoveInstallationCommand,
     },
-    shared_kernel::{error::AppError, types::InstallationId},
+    shared_kernel::{
+        error::AppError,
+        types::{InstallationId, RepositoryId},
+    },
 };
 
 use crate::modules::installations::application::commands::remove_installation;
-use crate::modules::installations::domain::installation::{Installation, Repository};
+use crate::modules::installations::domain::events::RepoAccessRevokedEvent;
+use crate::modules::installations::domain::installation::{Installation, Repository, removed};
 use crate::modules::installations::infrastructure::{
     github_app_client, github_user_client, installation_repository,
 };
@@ -29,8 +34,9 @@ pub(crate) async fn run(
     db: PgPool,
     events: EventBus,
 ) -> Result<LinkUserInstallationsResponse, AppError> {
-    // Read before the rewrite, so the dropped links can be worked out after it.
+    // Read before the rewrite, so what it drops can be worked out after it.
     let previous = installation_repository::user_installation_ids(cmd.user_id, &db).await?;
+    let previous_grants = installation_repository::user_repository_grants(cmd.user_id, &db).await?;
 
     let installations = github_user_client::list_user_installations(&cmd.user_token, &http).await?;
 
@@ -39,9 +45,36 @@ pub(crate) async fn run(
     installation_repository::replace_user_access(cmd.user_id, &installations, &repositories, &db)
         .await?;
 
-    let dropped: Vec<InstallationId> = previous
+    // A suspended installation's repositories drop out of the rewrite because
+    // GitHub will not list them, not because access ended. Unsuspending brings
+    // them back, so they are not announced as revoked.
+    let suspended: Vec<i64> = installations
+        .iter()
+        .filter(|i| i.suspended_at.is_some())
+        .map(|i| i.id.0)
+        .collect();
+    let before: Vec<i64> = previous_grants.iter().map(|(repo, _)| *repo).collect();
+    let still_granted: Vec<i64> = previous_grants
+        .iter()
+        .filter(|(_, installation)| suspended.contains(installation))
+        .map(|(repo, _)| *repo)
+        .chain(repositories.iter().map(|r| r.id.0))
+        .collect();
+
+    let now = Utc::now();
+    for repository_id in removed(&before, &still_granted) {
+        events
+            .publish(RepoAccessRevokedEvent::new(
+                cmd.user_id,
+                RepositoryId(repository_id),
+                now,
+            ))
+            .await;
+    }
+
+    let linked: Vec<i64> = installations.iter().map(|i| i.id.0).collect();
+    let dropped: Vec<InstallationId> = removed(&previous, &linked)
         .into_iter()
-        .filter(|id| !installations.iter().any(|i| i.id.0 == *id))
         .map(InstallationId)
         .collect();
 
@@ -65,11 +98,16 @@ pub(crate) async fn run(
 /// away real data.
 ///
 /// This is the recovery path for a missed `installation.deleted` webhook, and it
-/// recovers the whole thing rather than just the row — `RemoveInstallationCommand`
-/// publishes `RepoUninstalledEvent` for every user still linked, so their
-/// sessions end here exactly as the webhook would have ended them. That part
-/// matters: ARCHITECTURE.md §6 notes the in-memory bus can lose that event, and
-/// until the outbox exists this is the only thing that catches it.
+/// recovers the whole thing rather than just the row. `RemoveInstallationCommand`
+/// publishes `InstallationRemovedEvent`, so the index and conversations read
+/// through the grant are purged whoever is still linked. It also publishes
+/// `RepoUninstalledEvent` for every user still linked, so their sessions end as
+/// the webhook would have ended them. ARCHITECTURE.md §6 notes the in-memory bus
+/// can lose those events, and until the outbox exists this is what catches them.
+///
+/// It runs after the rewrite on purpose. By then this user's link is gone, so
+/// they are not among those announced: the login that brought us here has just
+/// created their session, and revoking it would sign them straight back out.
 ///
 /// Never fatal. The login that triggered it has already succeeded, and
 /// housekeeping must not undo that.

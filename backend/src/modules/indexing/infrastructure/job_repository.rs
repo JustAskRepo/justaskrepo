@@ -441,6 +441,41 @@ pub(in crate::modules::indexing) async fn purge_installation(
     Ok(removed.rows_affected())
 }
 
+/// Drops one repository's live index and cancels its active jobs, when it was
+/// read through `installation_id`. Returns whether a live index was removed.
+pub(in crate::modules::indexing) async fn purge_repository(
+    repository_id: RepositoryId,
+    installation_id: InstallationId,
+    db: &PgPool,
+) -> Result<bool, AppError> {
+    let mut tx = db.begin().await.map_err(AppError::internal)?;
+
+    let removed = sqlx::query!(
+        "DELETE FROM repository_index WHERE repository_id = $1 AND installation_id = $2",
+        repository_id.0,
+        installation_id.0
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(AppError::internal)?;
+
+    sqlx::query!(
+        r#"
+        UPDATE index_jobs
+        SET status = 'cancelled', stage = NULL, finished_at = now()
+        WHERE repository_id = $1 AND installation_id = $2 AND status IN ('queued', 'running')
+        "#,
+        repository_id.0,
+        installation_id.0
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(AppError::internal)?;
+
+    tx.commit().await.map_err(AppError::internal)?;
+    Ok(removed.rows_affected() > 0)
+}
+
 /// The live generation of each repository that has one. Retrieval filters on
 /// these job ids, so a half-written re-index is never searched.
 pub(in crate::modules::indexing) async fn current_generations(
@@ -659,6 +694,68 @@ mod tests {
             current_generations(&[repository_id.0], &db).await?,
             vec![(repository_id, job_id)]
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn purging_a_repository_leaves_its_neighbours_alone() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let installation_id = InstallationId(unique());
+        let (gone, kept) = (RepositoryId(unique()), RepositoryId(unique()));
+        for repository_id in [gone, kept] {
+            let job_id = Uuid::new_v4();
+            sqlx::query(
+                "INSERT INTO index_jobs
+                     (id, repository_id, installation_id, full_name, git_ref, commit_sha,
+                      status, attempts, chunk_count, finished_at)
+                 VALUES ($1, $2, $3, 'tester/app', 'HEAD', $4, 'succeeded', 1, 1, now())",
+            )
+            .bind(job_id)
+            .bind(repository_id.0)
+            .bind(installation_id.0)
+            .bind(sha('a'))
+            .execute(&db)
+            .await
+            .map_err(AppError::internal)?;
+            sqlx::query(
+                "INSERT INTO repository_index
+                     (repository_id, installation_id, current_job_id, commit_sha, chunk_count,
+                      indexed_at)
+                 VALUES ($1, $2, $3, $4, 1, now())",
+            )
+            .bind(repository_id.0)
+            .bind(installation_id.0)
+            .bind(job_id)
+            .bind(sha('a'))
+            .execute(&db)
+            .await
+            .map_err(AppError::internal)?;
+        }
+        let queued = NewJob {
+            repository_id: gone,
+            installation_id,
+            full_name: RepoFullName("tester/app".to_owned()),
+            git_ref: "HEAD".to_owned(),
+            requested_by: None,
+        };
+        let Some(job_id) = insert_queued(&queued, &db).await? else {
+            panic!("the job was not queued");
+        };
+
+        assert!(
+            !purge_repository(gone, InstallationId(unique()), &db).await?,
+            "another installation's purge must not touch it"
+        );
+        assert!(purge_repository(gone, installation_id, &db).await?);
+
+        let live: Vec<RepositoryId> = current_generations(&[gone.0, kept.0], &db)
+            .await?
+            .into_iter()
+            .map(|(repository_id, _)| repository_id)
+            .collect();
+        assert_eq!(live, vec![kept]);
+        assert_eq!(status(job_id, &db).await?, Some(JobStatus::Cancelled));
         Ok(())
     }
 

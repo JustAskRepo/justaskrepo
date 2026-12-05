@@ -119,3 +119,37 @@ async fn uninstalling_purges_the_index_and_the_conversations_read_through_it() {
         "the index and the conversation should be purged"
     );
 }
+
+#[tokio::test]
+#[ignore = "needs the local stack (docker-compose.dev.yml)"]
+async fn uninstalling_purges_even_when_nobody_is_linked_to_the_installation() {
+    let stack = start().await;
+    let _listeners = [
+        justaskrepo::modules::chat::subscribe(&stack.ctx).await,
+        justaskrepo::modules::indexing::subscribe(&stack.ctx).await,
+    ];
+    let db = stack.db();
+    // The user's link is gone (a login already reconciled it away), but the
+    // index and their conversation about the repository are still here.
+    let user = seed::user(db).await;
+    let installation = seed::installation(db).await;
+    let repo = seed::repository(db, installation, user, "tester/app").await;
+    seed::live_index(db, repo, installation, "tester/app", "aaaa").await;
+    let conversation = seed::conversation(db, user, repo, installation, "tester/app").await;
+
+    let body = serde_json::json!({
+        "action": "deleted",
+        "installation": { "id": installation },
+    })
+    .to_string();
+    let res = stack.webhook("installation", &body).await;
+
+    assert_eq!(res.status(), 204);
+    assert!(
+        support::eventually(Duration::from_secs(5), || async {
+            !read::has_live_index(db, repo).await && !read::has_conversation(db, conversation).await
+        })
+        .await,
+        "the index and the conversation should be purged"
+    );
+}

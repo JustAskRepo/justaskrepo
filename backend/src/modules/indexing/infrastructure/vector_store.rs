@@ -167,6 +167,23 @@ pub(in crate::modules::indexing) async fn delete_installation(
     .await
 }
 
+pub(in crate::modules::indexing) async fn delete_repository(
+    qdrant: &Qdrant,
+    collection: &str,
+    repository_id: RepositoryId,
+    installation_id: InstallationId,
+) -> Result<(), AppError> {
+    delete(
+        qdrant,
+        collection,
+        Filter::must([
+            Condition::matches("repository_id", repository_id.0),
+            Condition::matches("installation_id", installation_id.0),
+        ]),
+    )
+    .await
+}
+
 pub(in crate::modules::indexing) struct CodeMatch {
     pub(in crate::modules::indexing) repository_id: RepositoryId,
     pub(in crate::modules::indexing) commit_sha: String,

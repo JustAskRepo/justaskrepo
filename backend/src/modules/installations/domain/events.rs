@@ -88,3 +88,104 @@ impl DomainEvent for RepoUninstalledEvent {
         self.correlation_id
     }
 }
+
+/// An installation was removed. Published once per removal, whether or not
+/// anyone ever signed in through it, so what was read through the grant is
+/// purged even when no user is left to announce. `RepoUninstalledEvent` is
+/// the per-user half of the same fact.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstallationRemovedEvent {
+    pub installation_id: InstallationId,
+    pub occurred_at: DateTime<Utc>,
+    pub correlation_id: CorrelationId,
+}
+
+impl InstallationRemovedEvent {
+    #[must_use]
+    pub fn new(installation_id: InstallationId, now: DateTime<Utc>) -> Self {
+        Self {
+            installation_id,
+            occurred_at: now,
+            correlation_id: CorrelationId::new(),
+        }
+    }
+}
+
+impl DomainEvent for InstallationRemovedEvent {
+    fn event_name(&self) -> &'static str {
+        "installations.installation_removed"
+    }
+
+    fn correlation_id(&self) -> CorrelationId {
+        self.correlation_id
+    }
+}
+
+/// A repository left an installation, so the App can no longer read it
+/// through that grant, and nobody can reach it through it either.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstallationRepoRemovedEvent {
+    pub installation_id: InstallationId,
+    pub repository_id: RepositoryId,
+    pub occurred_at: DateTime<Utc>,
+    pub correlation_id: CorrelationId,
+}
+
+impl InstallationRepoRemovedEvent {
+    #[must_use]
+    pub fn new(
+        installation_id: InstallationId,
+        repository_id: RepositoryId,
+        now: DateTime<Utc>,
+    ) -> Self {
+        Self {
+            installation_id,
+            repository_id,
+            occurred_at: now,
+            correlation_id: CorrelationId::new(),
+        }
+    }
+}
+
+impl DomainEvent for InstallationRepoRemovedEvent {
+    fn event_name(&self) -> &'static str {
+        "installations.installation_repo_removed"
+    }
+
+    fn correlation_id(&self) -> CorrelationId {
+        self.correlation_id
+    }
+}
+
+/// One user can no longer see a repository that is still installed: they
+/// left the organization, or lost access within it. Found by login
+/// reconciliation, the only moment we can ask GitHub on a user's behalf.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepoAccessRevokedEvent {
+    pub user_id: UserId,
+    pub repository_id: RepositoryId,
+    pub occurred_at: DateTime<Utc>,
+    pub correlation_id: CorrelationId,
+}
+
+impl RepoAccessRevokedEvent {
+    #[must_use]
+    pub fn new(user_id: UserId, repository_id: RepositoryId, now: DateTime<Utc>) -> Self {
+        Self {
+            user_id,
+            repository_id,
+            occurred_at: now,
+            correlation_id: CorrelationId::new(),
+        }
+    }
+}
+
+impl DomainEvent for RepoAccessRevokedEvent {
+    fn event_name(&self) -> &'static str {
+        "installations.repo_access_revoked"
+    }
+
+    fn correlation_id(&self) -> CorrelationId {
+        self.correlation_id
+    }
+}

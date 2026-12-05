@@ -7,13 +7,16 @@ use crate::{
     shared_kernel::error::AppError,
 };
 
-use crate::modules::installations::domain::events::RepoUninstalledEvent;
+use crate::modules::installations::domain::events::{
+    InstallationRemovedEvent, RepoUninstalledEvent,
+};
 use crate::modules::installations::infrastructure::{
     installation_repository, installation_token_cache,
 };
 
-/// The App was uninstalled. The grant goes, and everyone who held access
-/// through it is announced so `auth` can end their sessions.
+/// The App was uninstalled. The grant goes, the removal is announced once so
+/// what was read through it is purged, and everyone who held access through it
+/// is announced so `auth` can end their sessions.
 ///
 /// Deleting zero rows is success, not a failure: GitHub redelivers webhooks, and
 /// a second `installation.deleted` for something already gone is the normal
@@ -33,6 +36,9 @@ pub(crate) async fn run(
     installation_token_cache::forget(cmd.installation_id, &valkey).await;
 
     let now = Utc::now();
+    events
+        .publish(InstallationRemovedEvent::new(cmd.installation_id, now))
+        .await;
     for user_id in &user_ids {
         events
             .publish(RepoUninstalledEvent::new(

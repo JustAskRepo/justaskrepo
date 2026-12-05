@@ -16,11 +16,15 @@ use tokio::task::JoinHandle;
 use crate::modules::chat::application::commands::{
     delete_conversation, fail_reply, send_message, stream_reply,
 };
-use crate::modules::chat::application::events::on_repo_uninstalled;
+use crate::modules::chat::application::events::{
+    on_installation_removed, on_installation_repo_removed, on_repo_access_revoked,
+};
 use crate::modules::chat::application::queries::{
     get_conversation, get_prompt_intent, get_reply_context, list_conversations,
 };
-use crate::modules::installations::RepoUninstalledEvent;
+use crate::modules::installations::{
+    InstallationRemovedEvent, InstallationRepoRemovedEvent, RepoAccessRevokedEvent,
+};
 use crate::{
     infrastructure::AppContext,
     shared_kernel::{
@@ -35,14 +39,31 @@ pub use crate::modules::chat::domain::events::ConversationCreatedEvent;
 
 // ─── Subscriptions ───────────────────────────────────────────────────────────
 
-/// An uninstall deletes the user's conversations about that installation's
-/// repositories: answers quote private code the user can no longer read.
+/// Conversations go when the code they quote can no longer be read by the
+/// people who can open them (ADR-011 decision 4):
+///
+/// - **An installation is removed:** every conversation read through it.
+/// - **A repository leaves an installation:** every conversation read through
+///   that pair.
+/// - **One user loses sight of a repository:** that user's conversations about it.
 pub async fn subscribe(ctx: &AppContext) -> Vec<JoinHandle<()>> {
-    let uninstalled = ctx.clone();
+    let removed = ctx.clone();
+    let repo_removed = ctx.clone();
+    let revoked = ctx.clone();
     vec![
         ctx.events
-            .subscribe(move |event: RepoUninstalledEvent| {
-                on_repo_uninstalled::run(event, uninstalled.clone())
+            .subscribe(move |event: InstallationRemovedEvent| {
+                on_installation_removed::run(event, removed.clone())
+            })
+            .await,
+        ctx.events
+            .subscribe(move |event: InstallationRepoRemovedEvent| {
+                on_installation_repo_removed::run(event, repo_removed.clone())
+            })
+            .await,
+        ctx.events
+            .subscribe(move |event: RepoAccessRevokedEvent| {
+                on_repo_access_revoked::run(event, revoked.clone())
             })
             .await,
     ]

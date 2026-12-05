@@ -12,14 +12,19 @@ use chrono::{DateTime, Utc};
 use tokio::task::JoinHandle;
 
 use crate::modules::indexing::application::commands::{
-    check_index_heads, index_repo, purge_installation_index, record_branch_head,
+    check_index_heads, index_repo, purge_installation_index, purge_repository_index,
+    record_branch_head,
 };
-use crate::modules::indexing::application::events::{on_repo_installed, on_repo_uninstalled};
+use crate::modules::indexing::application::events::{
+    on_installation_removed, on_installation_repo_removed, on_repo_installed,
+};
 use crate::modules::indexing::application::queries::{
     get_index_status, list_index_statuses, search_code,
 };
 use crate::modules::indexing::application::{freshness, worker};
-use crate::modules::installations::{RepoInstalledEvent, RepoUninstalledEvent};
+use crate::modules::installations::{
+    InstallationRemovedEvent, InstallationRepoRemovedEvent, RepoInstalledEvent,
+};
 use crate::{
     infrastructure::AppContext,
     shared_kernel::{
@@ -34,13 +39,14 @@ pub use crate::modules::indexing::domain::events::{IndexingFailedEvent, RepoInde
 
 // ─── Subscriptions ───────────────────────────────────────────────────────────
 
-/// A newly installed repository is queued for indexing; an uninstalled
-/// installation has every index read through it purged, because what we hold
-/// is private source code the App may no longer read.
+/// A newly installed repository is queued for indexing. A removed
+/// installation, or a repository removed from one, has its indexes purged,
+/// because what we hold is private source code the App may no longer read.
 pub async fn subscribe(ctx: &AppContext) -> Vec<JoinHandle<()>> {
     let events = ctx.events.clone();
     let installed = ctx.clone();
-    let uninstalled = ctx.clone();
+    let removed = ctx.clone();
+    let repo_removed = ctx.clone();
 
     vec![
         events
@@ -49,8 +55,13 @@ pub async fn subscribe(ctx: &AppContext) -> Vec<JoinHandle<()>> {
             })
             .await,
         events
-            .subscribe(move |event: RepoUninstalledEvent| {
-                on_repo_uninstalled::run(event, uninstalled.clone())
+            .subscribe(move |event: InstallationRemovedEvent| {
+                on_installation_removed::run(event, removed.clone())
+            })
+            .await,
+        events
+            .subscribe(move |event: InstallationRepoRemovedEvent| {
+                on_installation_repo_removed::run(event, repo_removed.clone())
             })
             .await,
     ]
@@ -123,6 +134,31 @@ pub async fn handle_purge_installation_index(
     ctx: &AppContext,
 ) -> Result<PurgeInstallationIndexResponse, AppError> {
     purge_installation_index::run(cmd, &ctx.db, &ctx.indexing).await
+}
+
+// handle_purge_repository_index─────────────────────────────────────────────
+/// Deletes one repository's index — row and vectors — and cancels its active
+/// jobs, when the repository has left the installation it was read through.
+/// Scoped to that installation, so an index rebuilt through another grant is
+/// left alone. Purging what is already gone is success.
+#[derive(Debug)]
+pub struct PurgeRepositoryIndexCommand {
+    pub repository_id: RepositoryId,
+    pub installation_id: InstallationId,
+}
+
+#[derive(Debug)]
+pub struct PurgeRepositoryIndexResponse {
+    /// Whether a live index was removed.
+    pub purged: bool,
+}
+
+#[tracing::instrument(skip(ctx))]
+pub async fn handle_purge_repository_index(
+    cmd: PurgeRepositoryIndexCommand,
+    ctx: &AppContext,
+) -> Result<PurgeRepositoryIndexResponse, AppError> {
+    purge_repository_index::run(cmd, &ctx.db, &ctx.indexing).await
 }
 
 // handle_record_branch_head──────────────────────────────────────────────────

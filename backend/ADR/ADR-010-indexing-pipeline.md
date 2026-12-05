@@ -163,9 +163,10 @@ every commit.
 - **Negative:** Polling adds up to one poll interval of latency between enqueue and start.
 - **Negative:** Old generations whose cleanup fails leave orphaned points in Qdrant. They
   are invisible to retrieval (it filters on the current generation) but still cost storage.
-- **Negative:** Private source code now lives, as chunk text, in Qdrant. Uninstall must
-  remove it: `RepoUninstalledEvent` purges every repository indexed through that
-  installation.
+- **Negative:** Private source code now lives, as chunk text, in Qdrant. Losing access must
+  remove it:
+  - `InstallationRemovedEvent` purges every repository indexed through that installation.
+  - `InstallationRepoRemovedEvent` purges a repository that left its installation.
 - **Mitigation:** Cleanup is retried by the next successful job for the same repository,
   which deletes every generation that is not current rather than only the one before it.
 

@@ -1,17 +1,14 @@
 use crate::{
     infrastructure::AppContext, modules::indexing::api::PurgeInstallationIndexCommand,
-    modules::installations::RepoUninstalledEvent, shared_kernel::error::AppError,
+    modules::installations::InstallationRemovedEvent, shared_kernel::error::AppError,
 };
 
 use crate::modules::indexing::application::commands::purge_installation_index;
 
-/// The App lost access, so the copy of the code we hold goes too.
-///
-/// `installations` publishes one of these per affected user, so an
-/// organization uninstall arrives several times. Purging is idempotent, and
-/// the repeats find nothing left to delete.
+/// The App lost access, so the copy of the code we hold goes too. Arrives once
+/// per removal, whether or not anyone had signed in through the installation.
 #[tracing::instrument(skip_all, fields(installation_id = event.installation_id.0), err)]
-pub(crate) async fn run(event: RepoUninstalledEvent, ctx: AppContext) -> Result<(), AppError> {
+pub(crate) async fn run(event: InstallationRemovedEvent, ctx: AppContext) -> Result<(), AppError> {
     purge_installation_index::run(
         PurgeInstallationIndexCommand {
             installation_id: event.installation_id,

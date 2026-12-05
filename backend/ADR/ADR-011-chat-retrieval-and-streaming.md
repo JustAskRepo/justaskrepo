@@ -51,12 +51,19 @@ was read through.**
 `conversation_repositories (conversation_id, repository_id, installation_id, full_name)`.
 A follow-up searches the same set. Asking about a different set starts a new conversation.
 
-**4. Uninstall deletes the user's conversations about that installation.**
+**4. Losing access deletes the conversations that read through it.**
 
-`chat` subscribes to `RepoUninstalledEvent`, which arrives once per affected user. It
-deletes that user's conversations that include any repository read through the
-installation. Stored citations hold paths and line numbers, not code. Answers, however,
-quote code.
+Stored citations hold paths and line numbers, not code. Answers, however, quote code. So a
+conversation goes when the access it read through ends (ADR-009 §6):
+
+- **`InstallationRemovedEvent`:** every conversation that read through the installation,
+  whoever asked it.
+- **`InstallationRepoRemovedEvent`:** every conversation that read that repository through
+  that installation.
+- **`RepoAccessRevokedEvent`:** that user's conversations about the repository.
+
+`GET /api/chat/conversations/{id}` also returns `404` when any of the conversation's
+repositories is no longer visible to the user. This covers an event the in-memory bus lost.
 
 ## Rationale
 
@@ -86,8 +93,9 @@ point into repositories the current question cannot see. Recording `installation
 what makes decision 4 a single indexed query, rather than a call back into
 `installations` from an event handler.
 
-**Per-user purge (4)** because the event is per user, and in an organization one member
-losing access says nothing about another member's conversations.
+**Purge scope follows the fact (4).** An uninstall or a repository leaving the
+installation ends everyone's access through it, so everyone's conversations go. One member
+losing access says nothing about another member's, so only theirs go.
 
 ## Consequences
 

@@ -8,11 +8,14 @@ use crate::{
     modules::installations::api::{
         GetInstallationTokenQuery, SyncInstallationCommand, SyncInstallationResponse,
     },
-    shared_kernel::error::AppError,
+    shared_kernel::{error::AppError, types::RepositoryId},
 };
 
 use crate::modules::installations::application::queries::get_installation_token;
-use crate::modules::installations::domain::events::RepoInstalledEvent;
+use crate::modules::installations::domain::events::{
+    InstallationRepoRemovedEvent, RepoInstalledEvent,
+};
+use crate::modules::installations::domain::installation::removed;
 use crate::modules::installations::infrastructure::{github_app_client, installation_repository};
 
 /// Re-reads an installation from GitHub and replaces what we stored for it.
@@ -88,6 +91,17 @@ pub(crate) async fn run(
                 ))
                 .await;
         }
+    }
+
+    let live: Vec<i64> = repositories.iter().map(|r| r.id.0).collect();
+    for repository_id in removed(&known, &live) {
+        events
+            .publish(InstallationRepoRemovedEvent::new(
+                cmd.installation_id,
+                RepositoryId(repository_id),
+                now,
+            ))
+            .await;
     }
 
     Ok(SyncInstallationResponse {

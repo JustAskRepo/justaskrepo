@@ -427,11 +427,56 @@ pub(in crate::modules::chat) async fn delete_conversation(
     Ok(deleted.rows_affected() > 0)
 }
 
-/// Deletes this user's conversations that include a repository read through
-/// the installation.
+/// Every conversation that read through an installation, whoever asked it.
 pub(in crate::modules::chat) async fn delete_for_installation(
-    user_id: UserId,
     installation_id: InstallationId,
+    db: &PgPool,
+) -> Result<u64, AppError> {
+    let deleted = sqlx::query!(
+        r#"
+        DELETE FROM conversations c
+        WHERE EXISTS (
+            SELECT 1 FROM conversation_repositories r
+            WHERE r.conversation_id = c.id AND r.installation_id = $1
+        )
+        "#,
+        installation_id.0
+    )
+    .execute(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(deleted.rows_affected())
+}
+
+/// Every conversation that read one repository through one installation.
+pub(in crate::modules::chat) async fn delete_for_repository(
+    installation_id: InstallationId,
+    repository_id: RepositoryId,
+    db: &PgPool,
+) -> Result<u64, AppError> {
+    let deleted = sqlx::query!(
+        r#"
+        DELETE FROM conversations c
+        WHERE EXISTS (
+            SELECT 1 FROM conversation_repositories r
+            WHERE r.conversation_id = c.id
+              AND r.installation_id = $1
+              AND r.repository_id = $2
+        )
+        "#,
+        installation_id.0,
+        repository_id.0
+    )
+    .execute(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(deleted.rows_affected())
+}
+
+/// One user's conversations that include a repository.
+pub(in crate::modules::chat) async fn delete_for_user_repository(
+    user_id: UserId,
+    repository_id: RepositoryId,
     db: &PgPool,
 ) -> Result<u64, AppError> {
     let deleted = sqlx::query!(
@@ -440,14 +485,99 @@ pub(in crate::modules::chat) async fn delete_for_installation(
         WHERE c.user_id = $1
           AND EXISTS (
               SELECT 1 FROM conversation_repositories r
-              WHERE r.conversation_id = c.id AND r.installation_id = $2
+              WHERE r.conversation_id = c.id AND r.repository_id = $2
           )
         "#,
         user_id.0,
-        installation_id.0
+        repository_id.0
     )
     .execute(db)
     .await
     .map_err(AppError::internal)?;
     Ok(deleted.rows_affected())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::test_db;
+
+    fn unique() -> i64 {
+        i64::try_from(Uuid::new_v4().as_u128() as u64 >> 2).unwrap_or(i64::MAX)
+    }
+
+    async fn user(db: &PgPool) -> Result<UserId, AppError> {
+        let github_id = unique();
+        let id = sqlx::query_scalar(
+            "INSERT INTO users (github_id, username) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(github_id)
+        .bind(format!("tester-{github_id}"))
+        .fetch_one(db)
+        .await
+        .map_err(AppError::internal)?;
+        Ok(UserId(id))
+    }
+
+    /// A conversation about one repository, read through one installation.
+    async fn conversation(
+        db: &PgPool,
+        user: UserId,
+        repository: RepositoryId,
+        installation: InstallationId,
+    ) -> Result<Uuid, AppError> {
+        let id = Uuid::new_v4();
+        sqlx::query("INSERT INTO conversations (id, user_id, title) VALUES ($1, $2, 'probe')")
+            .bind(id)
+            .bind(user.0)
+            .execute(db)
+            .await
+            .map_err(AppError::internal)?;
+        sqlx::query(
+            "INSERT INTO conversation_repositories
+                 (conversation_id, repository_id, installation_id, full_name)
+             VALUES ($1, $2, $3, 'tester/app')",
+        )
+        .bind(id)
+        .bind(repository.0)
+        .bind(installation.0)
+        .execute(db)
+        .await
+        .map_err(AppError::internal)?;
+        Ok(id)
+    }
+
+    async fn exists(db: &PgPool, id: Uuid) -> Result<bool, AppError> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM conversations WHERE id = $1)")
+            .bind(id)
+            .fetch_one(db)
+            .await
+            .map_err(AppError::internal)
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn each_removal_deletes_only_the_conversations_it_names() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let (alice, bob) = (user(&db).await?, user(&db).await?);
+        let (installation, other_installation) =
+            (InstallationId(unique()), InstallationId(unique()));
+        let (repository, other_repository) = (RepositoryId(unique()), RepositoryId(unique()));
+        let alices = conversation(&db, alice, repository, installation).await?;
+        let bobs = conversation(&db, bob, repository, installation).await?;
+        let elsewhere = conversation(&db, alice, other_repository, other_installation).await?;
+
+        assert_eq!(delete_for_user_repository(alice, repository, &db).await?, 1);
+        assert!(!exists(&db, alices).await? && exists(&db, bobs).await?);
+
+        assert_eq!(
+            delete_for_repository(installation, repository, &db).await?,
+            1
+        );
+        assert!(!exists(&db, bobs).await? && exists(&db, elsewhere).await?);
+
+        assert_eq!(delete_for_installation(other_installation, &db).await?, 1);
+        assert!(!exists(&db, elsewhere).await?);
+        Ok(())
+    }
 }

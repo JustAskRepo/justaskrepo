@@ -68,3 +68,25 @@ pub(in crate::modules::installations) struct InstallationToken {
     pub(in crate::modules::installations) token: SecretString,
     pub(in crate::modules::installations) expires_at: DateTime<Utc>,
 }
+
+/// Ids in `before` that are missing from `after`, in `before`'s order: what a
+/// rewrite of a stored set took away.
+pub(in crate::modules::installations) fn removed(before: &[i64], after: &[i64]) -> Vec<i64> {
+    before
+        .iter()
+        .copied()
+        .filter(|id| !after.contains(id))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removed_is_what_left_the_set() {
+        assert_eq!(removed(&[1, 2, 3], &[3, 4, 1]), vec![2]);
+        assert_eq!(removed(&[1, 2], &[]), vec![1, 2]);
+        assert!(removed(&[], &[1]).is_empty());
+    }
+}

@@ -81,6 +81,24 @@ expiry, and never written to Postgres or held in process.**
 Exposed to other modules as `GetInstallationTokenQuery` on `api.rs`, returning the token and
 its expiry.
 
+**6. Losing access is announced as one event per fact, so purges never depend on who is
+linked.**
+
+| Event | Published when | Purges |
+| --- | --- | --- |
+| `InstallationRemovedEvent` | once per removal, linked users or not | every index and conversation read through the installation |
+| `RepoUninstalledEvent` | once per user linked at removal | that user's sessions (`auth`) |
+| `InstallationRepoRemovedEvent` | a sync finds a repository gone from the installation | that repository's index, and every conversation read through the pair |
+| `RepoAccessRevokedEvent` | login reconciliation finds a repository gone from one user's set | that user's conversations about it |
+
+A suspended installation's repositories are not announced as revoked. GitHub will not list
+them while it is suspended, but an unsuspend brings them back.
+
+The missed-webhook recovery in login removes a dead installation *after* rewriting the
+user's links. The user signing in is therefore not announced in `RepoUninstalledEvent`,
+because the login has just created their session and revoking it would sign them straight
+back out. `InstallationRemovedEvent` still purges the data.
+
 ## Rationale
 
 **Why reconcile at login (1).** The three options were:
@@ -226,9 +244,10 @@ module's `infrastructure/`, and that door is cheaper to design now than to retro
 - **Negative:** **a user's access to an installation is up to one session stale.** Someone
   removed from an organization keeps seeing its repositories until their next login, bounded
   by the 30-day absolute session cap in ADR-008 rather than by anything this module does.
-  Uninstall is covered — that arrives as a webhook and publishes `RepoUninstalledEvent` —
-  but an organization membership change is not, because GitHub does not tell the App about
-  it. This is the price of (b) and the trigger for (a).
+  Uninstall is covered: it arrives as a webhook and publishes `InstallationRemovedEvent` and
+  `RepoUninstalledEvent`. An organization membership change is not covered, because GitHub
+  does not tell the App about it; the next login finds it and publishes
+  `RepoAccessRevokedEvent`. This is the price of (b) and the trigger for (a).
 - **Negative:** the setup redirect and the `installation.created` webhook leave GitHub at
   the same moment with no ordering, and decision 3 forbids the redirect from resolving the
   race. A user can land on an empty dashboard seconds after installing.

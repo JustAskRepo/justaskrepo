@@ -426,3 +426,23 @@ pub(in crate::modules::installations) async fn user_installation_ids(
     .await
     .map_err(AppError::internal)
 }
+
+/// Which repositories this user can see right now, and through which
+/// installation: read before `replace_user_access` rewrites them, so the caller
+/// can tell what was revoked.
+pub(in crate::modules::installations) async fn user_repository_grants(
+    user_id: UserId,
+    db: &PgPool,
+) -> Result<Vec<(i64, i64)>, AppError> {
+    let rows = sqlx::query!(
+        "SELECT repository_id, installation_id FROM user_repositories WHERE user_id = $1",
+        user_id.0
+    )
+    .fetch_all(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.repository_id, r.installation_id))
+        .collect())
+}
