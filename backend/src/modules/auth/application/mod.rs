@@ -1,4 +1,4 @@
-// <module_name>/application/mod.rs
+// auth/application/mod.rs
 //
 // Use cases: command handlers and query handlers.
 // Orchestrates domain logic and infrastructure calls.

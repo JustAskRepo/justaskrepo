@@ -218,7 +218,7 @@ export function useAgent({ repos, reposError, refresh, reload, restoreConversati
   }, [restoreConversationId, showConversation, openFailed, setConversation]);
 
   const respond = useCallback(
-    async (id: string, intent: Intent, all: RepoSummary[]): Promise<Block[]> => {
+    async (id: string, intent: Exclude<Intent, { kind: "ask" | "retry" }>, all: RepoSummary[]): Promise<Block[]> => {
       const byId = (ids: string[]) => all.filter((r) => ids.includes(r.repository_id));
 
       switch (intent.kind) {
@@ -251,9 +251,6 @@ export function useAgent({ repos, reposError, refresh, reload, restoreConversati
         }
         case "status":
           return [{ type: "repos", repoIds: intent.repoIds }];
-        case "ask":
-        case "retry":
-          return [];
         case "signOut": {
           if (intent.everywhere && !intent.confirmed) {
             return [{

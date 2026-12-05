@@ -13,10 +13,6 @@ const PROGRESS_MS = 2000;
 export interface ReposState {
   repos: RepoSummary[] | null;
   error: Error | null;
-  /** A user-triggered refresh is in flight. */
-  refreshing: boolean;
-  /** Epoch ms of the last successful load. */
-  lastUpdated: number | null;
   /** Forces a GitHub re-read; resolves with the fresh list, or null on failure. */
   refresh: () => Promise<RepoSummary[] | null>;
   /** Re-reads the list as Axum has it, without asking GitHub; same result as `refresh`. */
@@ -39,8 +35,6 @@ export interface ReposState {
 export function useRepos(): ReposState {
   const [repos, setRepos] = useState<RepoSummary[] | null>(null);
   const [error, setError] = useState<Error | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [progress, setProgress] = useState<Record<string, JobProgress>>({});
   const alive = useRef(true);
 
@@ -50,7 +44,6 @@ export function useRepos(): ReposState {
     if (alive.current) {
       setRepos(data);
       setError(null);
-      setLastUpdated(Date.now());
     }
     return data;
   }, []);
@@ -124,14 +117,9 @@ export function useRepos(): ReposState {
     };
   }, [working, fail]);
 
-  const refresh = useCallback(() => {
-    setRefreshing(true);
-    return load(true).finally(() => {
-      if (alive.current) setRefreshing(false);
-    });
-  }, [load]);
+  const refresh = useCallback(() => load(true), [load]);
 
   const reload = useCallback(() => load(), [load]);
 
-  return { repos, error, refreshing, lastUpdated, refresh, reload, progress };
+  return { repos, error, refresh, reload, progress };
 }

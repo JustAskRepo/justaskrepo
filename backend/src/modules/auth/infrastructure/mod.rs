@@ -1,4 +1,4 @@
-// <module_name>/infrastructure/mod.rs
+// auth/infrastructure/mod.rs
 //
 // DB repositories, external API clients (Gemini, GitHub, Qdrant).
 // Visibility: pub(super) only — never exposed outside this module.

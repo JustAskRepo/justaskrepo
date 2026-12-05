@@ -110,14 +110,10 @@ body {
   from { opacity: 0; transform: scale(0.94); }
   to { opacity: 1; transform: none; }
 }
-@keyframes sheen-sweep {
-  to { background-position: 200% center; }
-}
 
 .animate-float { animation: float 9s ease-in-out infinite; }
 .animate-float-slow { animation: float 14s ease-in-out infinite; }
 .animate-float-x { animation: float-x 12s ease-in-out infinite; }
-.animate-spin-slow { animation: spin-slow 22s linear infinite; }
 
 /* Entrance for above-the-fold hero content (no observer needed) */
 .rise {
@@ -186,7 +182,7 @@ body {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 0%), color-mix(in oklab, var(--color-accent) 18%, transparent), transparent 60%);
+  background: radial-gradient(420px circle at 50% 0%, color-mix(in oklab, var(--color-accent) 18%, transparent), transparent 60%);
   opacity: 0;
   transition: opacity 0.35s ease;
   pointer-events: none;
@@ -274,20 +270,6 @@ body {
   animation: pop-in 0.45s cubic-bezier(0.22, 0.7, 0.16, 1) both;
 }
 
-/* Sweeping highlight for the stats strip heading */
-.text-sheen {
-  background: linear-gradient(
-    100deg,
-    var(--color-ink) 20%,
-    var(--color-accent-2) 45%,
-    var(--color-ink) 70%
-  );
-  background-size: 200% auto;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: sheen-sweep 6s linear infinite;
-}
 
 /* ------------------------------------------------------------------ */
 /*  Reduced motion                                                     */

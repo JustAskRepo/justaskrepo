@@ -20,8 +20,7 @@ export type JobStatus =
   | "running"
   | "succeeded"
   | "failed"
-  | "cancelled"
-  | "superseded";
+  | "cancelled";
 
 export type JobStage = "cloning" | "chunking" | "embedding" | "storing";
 

@@ -12,7 +12,6 @@ pub(crate) enum JobStatus {
     Succeeded,
     Failed,
     Cancelled,
-    Superseded,
 }
 
 impl JobStatus {
@@ -23,7 +22,6 @@ impl JobStatus {
             Self::Succeeded => "succeeded",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
-            Self::Superseded => "superseded",
         }
     }
 
@@ -34,7 +32,6 @@ impl JobStatus {
             "succeeded" => Self::Succeeded,
             "failed" => Self::Failed,
             "cancelled" => Self::Cancelled,
-            "superseded" => Self::Superseded,
             _ => return None,
         })
     }
@@ -319,7 +316,6 @@ mod tests {
             JobStatus::Succeeded,
             JobStatus::Failed,
             JobStatus::Cancelled,
-            JobStatus::Superseded,
         ] {
             assert_eq!(JobStatus::parse(status.as_str()), Some(status));
         }

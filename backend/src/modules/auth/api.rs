@@ -1,4 +1,4 @@
-// <module_name>/api.rs
+// auth/api.rs
 //
 // This is the ONLY public surface of this module.
 // All Commands, Queries, and their handler functions live here.
