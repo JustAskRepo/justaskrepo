@@ -28,6 +28,7 @@ describe("fromWire", () => {
     [{ kind: "list", filter: "stale" }, { kind: "list", filter: "stale" }],
     [{ kind: "status", repository_ids: ["1"] }, { kind: "status", repoIds: ["1"] }],
     [{ kind: "index", repository_ids: ["1"] }, { kind: "index", repoIds: ["1"], branch: null, confirmed: false }],
+    [{ kind: "retry_answer", conversation_id: "c" }, { kind: "retry", conversationId: "c" }],
     [
       { kind: "index", repository_ids: ["1"], branch: "dev" },
       { kind: "index", repoIds: ["1"], branch: "dev", confirmed: false },
@@ -52,7 +53,7 @@ describe("fromWire", () => {
   });
 
   it("returns null for a kind it does not know", () => {
-    expect(fromWire({ kind: "retry_answer" } as unknown as WireIntent)).toBeNull();
+    expect(fromWire({ kind: "summon_dragon" } as unknown as WireIntent)).toBeNull();
   });
 });
 
@@ -66,6 +67,9 @@ describe("parseIntent", () => {
     ["refresh", { kind: "refresh" }],
     ["sync", { kind: "refresh" }],
     ["new chat", { kind: "newChat" }],
+    ["try again", { kind: "retry", conversationId: "open-1" }],
+    ["Retry please!", { kind: "retry", conversationId: "open-1" }],
+    ["try again with the tests", { kind: "ask", repoIds: ["2"], question: "try again with the tests" }],
     ["start over", { kind: "newChat" }],
     ["delete this conversation", { kind: "deleteChat", conversationId: "open-1", confirmed: false }],
     ["history", { kind: "history" }],

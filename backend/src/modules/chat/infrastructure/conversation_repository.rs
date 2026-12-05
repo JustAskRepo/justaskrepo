@@ -376,6 +376,40 @@ pub(in crate::modules::chat) async fn fail_reply(
     Ok(())
 }
 
+/// Sets the conversation's last answer back to pending, so streaming it
+/// generates it again from the question before it. Only an answer that failed,
+/// or was abandoned unfinished past `STALE_REPLY_SECS`, is retried. `None`
+/// when there is no such answer; whether the conversation is this user's is
+/// the caller's to tell apart.
+pub(in crate::modules::chat) async fn retry_last_reply(
+    user_id: UserId,
+    conversation_id: ConversationId,
+    db: &PgPool,
+) -> Result<Option<MessageId>, AppError> {
+    let retried = sqlx::query_scalar!(
+        r#"
+        UPDATE messages m
+        SET status = 'pending', content = '', error = NULL, citations = '[]'::jsonb,
+            updated_at = now()
+        FROM conversations c
+        WHERE c.id = m.conversation_id AND c.id = $1 AND c.user_id = $2
+          AND m.role = 'assistant'
+          AND m.seq = (SELECT max(seq) FROM messages WHERE conversation_id = $1)
+          AND (m.status = 'failed'
+               OR (m.status IN ('pending', 'streaming')
+                   AND m.updated_at < now() - make_interval(secs => $3)))
+        RETURNING m.id
+        "#,
+        conversation_id.0,
+        user_id.0,
+        STALE_REPLY_SECS
+    )
+    .fetch_optional(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(retried.map(MessageId))
+}
+
 pub(in crate::modules::chat) async fn list_conversations(
     user_id: UserId,
     limit: i64,
@@ -664,6 +698,36 @@ mod tests {
         assert_eq!(reply.content, "partial [1]");
         assert_eq!(reply.error.as_deref(), Some("Cut off."));
         assert_eq!(reply.citations, [source]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn only_a_failed_last_answer_is_retried_and_it_starts_clean() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let (alice, bob) = (user(&db).await?, user(&db).await?);
+        let first = started(&db, alice).await?;
+        let retry = |who| retry_last_reply(who, first.conversation_id, &db);
+
+        assert_eq!(retry(alice).await?, None, "still pending, not abandoned");
+        fail_reply(first.reply_id, "Cut off.", "partial", &[], &db).await?;
+        assert_eq!(retry(bob).await?, None, "someone else's conversation");
+        assert_eq!(retry(alice).await?, Some(first.reply_id));
+
+        let reply = find_reply(alice, first.reply_id, &db)
+            .await?
+            .ok_or(AppError::NotFound { resource: "reply" })?;
+        assert_eq!(reply.status, MessageStatus::Pending);
+        assert_eq!((reply.content.as_str(), reply.error), ("", None));
+
+        complete_reply(first.reply_id, "answer", &[], &db).await?;
+        let second = append_question(alice, first.conversation_id, "second?", &db).await?;
+        fail_reply(second.reply_id, "Cut off.", "", &[], &db).await?;
+        assert_eq!(
+            retry(alice).await?,
+            Some(second.reply_id),
+            "the last answer only"
+        );
         Ok(())
     }
 }

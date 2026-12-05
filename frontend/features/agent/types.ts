@@ -23,6 +23,8 @@ export type Intent =
   | { kind: "openChat"; conversationId: string }
   /** `null` when no conversation was named and none is open. */
   | { kind: "deleteChat"; conversationId: string | null; confirmed: boolean }
+  /** Write the conversation's failed last answer again; `null` when none is open. */
+  | { kind: "retry"; conversationId: string | null }
   | { kind: "say"; text: string }
   | { kind: "help" };
 

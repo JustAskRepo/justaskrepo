@@ -64,7 +64,7 @@ export default function Answer({
 
       {state === "failed" && error && (
         <p role="alert" className="rounded-xl border border-danger/25 bg-danger/[0.06] px-4 py-2.5 text-sm text-danger">
-          {error}
+          {error} <span className="text-muted">Say “try again” to have it written again.</span>
         </p>
       )}
 

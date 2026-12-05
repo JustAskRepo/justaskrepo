@@ -30,6 +30,8 @@ export function fromWire(wire: WireIntent): Intent | null {
       return { kind: "openChat", conversationId: wire.conversation_id };
     case "delete_conversation":
       return { kind: "deleteChat", conversationId: wire.conversation_id, confirmed: false };
+    case "retry_answer":
+      return { kind: "retry", conversationId: wire.conversation_id };
     case "reply":
       return { kind: "say", text: wire.text };
     case "install":
@@ -154,6 +156,11 @@ export function parseIntent(
   if (/^(refresh|sync|reload)\b/.test(t)) return { kind: "refresh" };
 
   if (/^(new (chat|conversation|thread)|start (over|fresh)|clear|reset)\b/.test(t)) return { kind: "newChat" };
+
+  // The whole message: "try again with the tests" is a new question.
+  if (/^(please )?(try (that |it )?again|retry|regenerate|again)( please)?[.!]*$/.test(t)) {
+    return { kind: "retry", conversationId: openConversationId };
+  }
 
   if (/^(delete|remove|forget|erase)\b.*\b(chat|conversation|thread)\b/.test(t)) {
     return { kind: "deleteChat", conversationId: openConversationId, confirmed: false };

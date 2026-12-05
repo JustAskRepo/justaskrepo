@@ -83,6 +83,12 @@ export interface EnqueueIndexResponse {
   branch: string | null;
 }
 
+/** 202 response from POST /chat/conversations/:id/retry. */
+export interface RetriedReply {
+  reply_id: string;
+  stream_url: string;
+}
+
 /** A source an answer may cite as `[number]`, pinned to the commit it was read at. */
 export interface ChatCitation {
   number: number;
@@ -137,6 +143,7 @@ export type WireIntent =
   | { kind: "history" }
   | { kind: "open_conversation"; conversation_id: string }
   | { kind: "delete_conversation"; conversation_id: string | null }
+  | { kind: "retry_answer"; conversation_id: string }
   | { kind: "reply"; text: string };
 
 /** GET /chat/conversations row. */

@@ -99,5 +99,8 @@ pub(crate) async fn run(
             conversation_id: id,
         },
         PromptIntent::Reply { text } => PromptIntentResponse::Reply { text },
+        PromptIntent::RetryAnswer { id } => PromptIntentResponse::RetryAnswer {
+            conversation_id: id,
+        },
     })
 }

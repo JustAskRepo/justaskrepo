@@ -9,6 +9,7 @@ import {
   listConversations,
   replyStreamUrl,
   resolveIntent,
+  retryReply,
   sendChatMessage,
   setAutoReindex,
   startIndexing,
@@ -23,7 +24,7 @@ import type { RepoSummary } from "@/types/api";
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 const HELP =
-  "Ask anything about your code: mention a repository with @ and I'll answer from its index, with links to the exact lines. I can also list your repositories and how current each index is, queue indexing or keep an index up to date by itself (\"keep @repo up to date\"), add repositories through GitHub, show your past conversations (\"history\"), reopen or delete one by what it was about, and start a fresh one (\"new chat\").";
+  "Ask anything about your code: mention a repository with @ and I'll answer from its index, with links to the exact lines. I can also list your repositories and how current each index is, queue indexing or keep an index up to date by itself (\"keep @repo up to date\"), add repositories through GitHub, have a failed answer written again (\"try again\"), show your past conversations (\"history\"), reopen or delete one by what it was about, and start a fresh one (\"new chat\").";
 
 /** How long the backend router gets before the local parser answers instead. */
 const ROUTER_DEADLINE_MS = 3500;
@@ -143,6 +144,33 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
     return [text("That conversation is gone. Say \"history\" to see the ones you have.")];
   }, []);
 
+  /** Has the failed last answer written again, streamed into this turn like a new one. */
+  const retry = useCallback(
+    async (id: string, intent: Extract<Intent, { kind: "retry" }>): Promise<Block[] | null> => {
+      if (intent.conversationId === null) {
+        return [text("There's no answer open to try again. Ask the question, or open the conversation first.")];
+      }
+      let retried;
+      try {
+        retried = await retryReply(intent.conversationId);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          return [text("Only an answer that failed can be tried again, and only the last one. Ask a new question instead.")];
+        }
+        if (err instanceof ApiError && err.status === 404) return openFailed(intent.conversationId, err);
+        throw err;
+      }
+      dispatch({
+        type: "settle",
+        id,
+        blocks: [{ type: "answer", text: "", citations: [], state: "waiting", replyId: retried.reply_id }],
+      });
+      follow(id, { url: retried.stream_url, conversationId: intent.conversationId, replyId: retried.reply_id });
+      return null;
+    },
+    [follow, openFailed],
+  );
+
   /** A history row was picked: open it in a turn of its own, which waits while it loads. */
   const openConversation = useCallback(
     (conversationId: string) => {
@@ -190,6 +218,7 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
         case "status":
           return [{ type: "repos", repoIds: intent.repoIds }];
         case "ask":
+        case "retry":
           return [];
         case "newChat":
           conversation.current = null;
@@ -304,14 +333,19 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
       } else {
         try {
           const all = repos ?? [];
-          blocks = intent.kind === "ask" ? await ask(id, intent, all) : await respond(id, intent, all);
+          blocks =
+            intent.kind === "ask"
+              ? await ask(id, intent, all)
+              : intent.kind === "retry"
+                ? await retry(id, intent)
+                : await respond(id, intent, all);
         } catch (err) {
           blocks = failure(err);
         }
       }
       if (blocks) dispatch({ type: "settle", id, blocks });
     },
-    [respond, ask],
+    [respond, ask, retry],
   );
 
   const decide = useCallback(

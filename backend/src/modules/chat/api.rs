@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::modules::chat::application::commands::{
-    delete_conversation, fail_reply, send_message, stream_reply,
+    delete_conversation, fail_reply, retry_reply, send_message, stream_reply,
 };
 use crate::modules::chat::application::events::{
     on_installation_removed, on_installation_repo_removed, on_repo_access_revoked,
@@ -196,6 +196,34 @@ pub async fn handle_fail_reply(cmd: FailReplyCommand, ctx: &AppContext) -> Resul
     fail_reply::run(cmd, &ctx.db).await
 }
 
+// handle_retry_reply─────────────────────────────────────────────────────────
+/// Sets the conversation's last answer up to be written again: its text,
+/// sources and reason are cleared, and streaming it searches and generates
+/// afresh from the question before it.
+///
+/// Only the last answer, and only once it has failed or been abandoned
+/// unfinished; anything else is a `Conflict`. Someone else's conversation is
+/// `NotFound`.
+#[derive(Debug)]
+pub struct RetryReplyCommand {
+    pub user_id: UserId,
+    pub conversation_id: ConversationId,
+}
+
+#[derive(Debug)]
+pub struct RetryReplyResponse {
+    /// The answer to stream with `StreamReplyCommand`; the same id as before.
+    pub reply_id: MessageId,
+}
+
+#[tracing::instrument(skip(ctx))]
+pub async fn handle_retry_reply(
+    cmd: RetryReplyCommand,
+    ctx: &AppContext,
+) -> Result<RetryReplyResponse, AppError> {
+    retry_reply::run(cmd, &ctx.db).await
+}
+
 // handle_delete_conversation─────────────────────────────────────────────────
 /// Deletes a conversation and every message in it. Deleting one that does not
 /// exist, or is not this user's, is `NotFound`.
@@ -374,6 +402,10 @@ pub enum PromptIntentResponse {
     },
     Reply {
         text: String,
+    },
+    /// Write this conversation's failed last answer again.
+    RetryAnswer {
+        conversation_id: ConversationId,
     },
 }
 

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE messages m\n        SET status = 'pending', content = '', error = NULL, citations = '[]'::jsonb,\n            updated_at = now()\n        FROM conversations c\n        WHERE c.id = m.conversation_id AND c.id = $1 AND c.user_id = $2\n          AND m.role = 'assistant'\n          AND m.seq = (SELECT max(seq) FROM messages WHERE conversation_id = $1)\n          AND (m.status = 'failed'\n               OR (m.status IN ('pending', 'streaming')\n                   AND m.updated_at < now() - make_interval(secs => $3)))\n        RETURNING m.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b7afa8d69eb49aa9f4bb7f50ccdb5d788a9e1cde812235585cb7d725f889a177"
+}

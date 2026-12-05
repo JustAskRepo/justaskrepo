@@ -129,6 +129,7 @@ outside `/api` is unreachable in development.
 | `GET  /api/chat/conversations` | This user's conversations |
 | `GET  /api/chat/conversations/{id}` | One conversation with its messages |
 | `DELETE /api/chat/conversations/{id}` | Delete a conversation |
+| `POST /api/chat/conversations/{id}/retry` | Write the failed last answer again |
 
 > Axum 0.8 uses `{id}` for path parameters, not `:id`, and no longer matches
 > trailing slashes implicitly. `next.config.ts` sets `skipTrailingSlashRedirect`

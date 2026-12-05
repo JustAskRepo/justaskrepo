@@ -108,6 +108,11 @@ pub(in crate::modules::chat) fn declarations() -> Value {
             }
         },
         {
+            "name": "retry_answer",
+            "description": "Write the open conversation's last answer again, after it failed or was cut off.",
+            "parameters": { "type": "object", "properties": {} }
+        },
+        {
             "name": "new_conversation",
             "description": "Start a fresh conversation.",
             "parameters": { "type": "object", "properties": {} }

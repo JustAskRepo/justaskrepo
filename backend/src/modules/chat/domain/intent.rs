@@ -76,6 +76,10 @@ pub(crate) enum PromptIntent {
     DeleteConversation {
         id: Option<ConversationId>,
     },
+    /// Write the open conversation's failed last answer again.
+    RetryAnswer {
+        id: ConversationId,
+    },
     Reply {
         text: String,
     },
@@ -182,6 +186,14 @@ pub(crate) fn resolve(tool: &str, args: &Value, prompt: &str, at: Situation<'_>)
             id: match args.get("conversation") {
                 Some(_) => numbered(args, at.conversations),
                 None => at.open_conversation,
+            },
+        },
+        "retry_answer" => match at.open_conversation {
+            Some(id) => PromptIntent::RetryAnswer { id },
+            None => PromptIntent::Reply {
+                text: "There's no answer open to try again. Ask the question, or open the \
+                       conversation first."
+                    .to_owned(),
             },
         },
         _ => PromptIntent::Reply {
@@ -302,6 +314,8 @@ commits: refresh_repositories.
 conversation. delete_conversation only when they ask to delete or remove one; leave out the \
 number for the open one (\"delete this chat\"). A question is ask_about_code even when a \
 past conversation has the same title: asking again means answering again.
+- \"Try again\" or \"retry\" on its own, after an answer failed: retry_answer. With anything \
+added (\"try again, but only the tests\") it is a new question, ask_about_code.
 - Greetings, thanks, questions about this app, or anything else: reply, in one or two short \
 sentences.
 
@@ -558,5 +572,17 @@ mod tests {
             run("delete_conversation", json!({ "conversation": 0 })),
             PromptIntent::DeleteConversation { id: None }
         );
+        assert_eq!(
+            run("retry_answer", json!({})),
+            PromptIntent::RetryAnswer { id: first }
+        );
+        let nothing_open = Situation {
+            open_conversation: None,
+            ..situation
+        };
+        assert!(matches!(
+            resolve("retry_answer", &json!({}), "", nothing_open),
+            PromptIntent::Reply { .. }
+        ));
     }
 }

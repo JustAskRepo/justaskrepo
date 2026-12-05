@@ -3,6 +3,7 @@ import type {
   ConversationSummary,
   EnqueueIndexResponse,
   Me,
+  RetriedReply,
   RepoStatus,
   RepoSummary,
   SentMessage,
@@ -195,6 +196,15 @@ export async function resolveIntent(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * POST /api/chat/conversations/:id/retry — set the failed last answer up to be
+ * written again, then stream it from `stream_url` like a new one. `409` when
+ * the last answer hasn't failed.
+ */
+export function retryReply(conversationId: string): Promise<RetriedReply> {
+  return request<RetriedReply>(`/chat/conversations/${encodeURIComponent(conversationId)}/retry`, { method: "POST" });
 }
 
 /** GET /api/chat/conversations — most recently active first. */

@@ -42,6 +42,13 @@ another finish reason (recitation, safety, length) or none at all is stored `fai
 its partial text, the sources it was given (so its `[n]` markers still link), and a reason
 the user can act on.
 
+`POST /api/chat/conversations/{id}/retry` ("try again") resets a failed answer to `pending`,
+clearing its text, sources and reason. It also resets one abandoned unfinished. The answer
+keeps its id, and the client streams it again like a new one. Retrieval runs again from the
+question before it. Only the conversation's last answer can be retried, because a retried
+answer in the middle would no longer match the turns written after it. Anything else is a
+`409`. A retry counts against the chat rate limit, as asking does.
+
 Messages are ordered by `messages.seq`, an identity column, not by timestamp. The question
 and its answer are inserted in one transaction and can share a `created_at`, and the
 history read for an answer is "every message before it", which a tie would cut short.

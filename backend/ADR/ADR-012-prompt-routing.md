@@ -40,7 +40,7 @@ a `branch` only when the user names one, with `default` meaning the default bran
 browser turns `default` into each repository's own default branch. Without a branch, every
 index keeps the branch it follows (ADR-010 decision 7). `set_auto_reindex` must
 say on or off; without `enabled`, the reply asks which. Conversations are named by their number in the list, so the model can only pick one
-of the user's own. "Delete this chat" with no number means the open one. An unscoped question goes to the focused repository, or else to the only indexed
+of the user's own. "Delete this chat" with no number means the open one. `retry_answer` means the open conversation's last answer, and with none open the reply says so. The local parser matches "try again" only as the whole message, so "try again with the tests" stays a question. An unscoped question goes to the focused repository, or else to the only indexed
 one, if there is exactly one.
 
 **3. The server decides; the client acts.**

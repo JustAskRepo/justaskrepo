@@ -28,10 +28,10 @@ use crate::{
         CitationResponse, ConversationRepository, DeleteConversationCommand, FailReplyCommand,
         GetConversationQuery, GetPromptIntentQuery, GetReplyContextQuery, IntentRepository,
         ListConversationsQuery, PromptIntentResponse, ReplyContextResponse, ReplyEvent,
-        ReplySource, SendMessageCommand, StreamReplyCommand, handle_delete_conversation,
-        handle_fail_reply, handle_get_conversation, handle_get_prompt_intent,
-        handle_get_reply_context, handle_list_conversations, handle_send_message,
-        handle_stream_reply,
+        ReplySource, RetryReplyCommand, SendMessageCommand, StreamReplyCommand,
+        handle_delete_conversation, handle_fail_reply, handle_get_conversation,
+        handle_get_prompt_intent, handle_get_reply_context, handle_list_conversations,
+        handle_retry_reply, handle_send_message, handle_stream_reply,
     },
     modules::indexing::{
         ListIndexStatusesQuery, SearchCodeQuery, handle_list_index_statuses, handle_search_code,
@@ -52,6 +52,7 @@ pub fn protected_routes() -> Router<AppContext> {
         .route("/chat/messages", post(send_message))
         .route("/chat/messages/{id}/stream", get(stream_reply))
         .route("/chat/conversations", get(list_conversations))
+        .route("/chat/conversations/{id}/retry", post(retry_reply))
         .route(
             "/chat/conversations/{id}",
             get(get_conversation).delete(delete_conversation),
@@ -100,6 +101,9 @@ enum IntentFrame {
     Reply {
         text: String,
     },
+    RetryAnswer {
+        conversation_id: String,
+    },
 }
 
 impl From<PromptIntentResponse> for IntentFrame {
@@ -144,6 +148,9 @@ impl From<PromptIntentResponse> for IntentFrame {
                 }
             }
             PromptIntentResponse::Reply { text } => Self::Reply { text },
+            PromptIntentResponse::RetryAnswer { conversation_id } => Self::RetryAnswer {
+                conversation_id: conversation_id.to_string(),
+            },
         }
     }
 }
@@ -269,6 +276,45 @@ async fn send_message(
             message_id: sent.message_id.to_string(),
             stream_url: format!("/api/chat/messages/{}/stream", sent.reply_id),
             reply_id: sent.reply_id.to_string(),
+        }),
+    ))
+}
+
+#[derive(Debug, Serialize)]
+struct RetriedReply {
+    reply_id: String,
+    stream_url: String,
+}
+
+/// Sets a failed last answer up to be written again; the client streams it
+/// from `stream_url` as it would a new one. Counts against the same limit as
+/// asking, since it costs the same.
+async fn retry_reply(
+    State(ctx): State<AppContext>,
+    user: CurrentUser,
+    Path(id): Path<Uuid>,
+) -> Result<(StatusCode, Json<RetriedReply>), AppError> {
+    let subject = format!("user:{}", user.user_id.0);
+    if let RateLimitDecision::Exceeded { retry_after_secs } =
+        rate_limiter::check(&ctx.rate_limits.chat, &subject, &ctx.valkey).await
+    {
+        return Err(AppError::RateLimited { retry_after_secs });
+    }
+
+    let retried = handle_retry_reply(
+        RetryReplyCommand {
+            user_id: user.user_id,
+            conversation_id: ConversationId(id),
+        },
+        &ctx,
+    )
+    .await?;
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(RetriedReply {
+            stream_url: format!("/api/chat/messages/{}/stream", retried.reply_id),
+            reply_id: retried.reply_id.to_string(),
         }),
     ))
 }
