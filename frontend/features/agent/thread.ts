@@ -14,6 +14,8 @@ export type Action =
   | { type: "frame"; id: string; frame: ReplyUpdate }
   | { type: "settle"; id: string; blocks: Block[] }
   | { type: "append"; id: string; blocks: Block[] }
+  /** Drops a conversation that no longer exists from every history list. */
+  | { type: "forget"; conversationId: string }
   | { type: "decide"; id: string; index: number; state: "accepted" | "declined" };
 
 /** Unique across hot reloads and reopened conversations, unlike a counter. */
@@ -40,6 +42,19 @@ export function reducer(turns: Turn[], action: Action): Turn[] {
     case "append":
       return turns.map((t) =>
         t.id === action.id && t.role === "agent" ? { ...t, blocks: [...t.blocks, ...action.blocks] } : t,
+      );
+    case "forget":
+      return turns.map((t) =>
+        t.role === "agent" && t.blocks.some((b) => b.type === "conversations")
+          ? {
+              ...t,
+              blocks: t.blocks.map((b) =>
+                b.type === "conversations"
+                  ? { ...b, items: b.items.filter((c) => c.id !== action.conversationId) }
+                  : b,
+              ),
+            }
+          : t,
       );
     case "decide":
       return turns.map((t) =>

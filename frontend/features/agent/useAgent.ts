@@ -108,8 +108,9 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
     [follow],
   );
 
-  const openConversation = useCallback(async (conversationId: string) => {
-    try {
+  /** Replaces the thread with a stored conversation. Throws when it can't be read. */
+  const loadConversation = useCallback(
+    async (conversationId: string) => {
       const detail = await getConversation(conversationId);
       const repoIds = detail.repositories.map((r) => r.repository_id);
       conversation.current = { id: detail.id, repoIds };
@@ -129,10 +130,28 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
           follow(turn.id, { url: replyStreamUrl(answer.replyId), conversationId: detail.id, replyId: answer.replyId });
         }
       }
-    } catch (err) {
-      dispatch({ type: "push", turn: { id: nextId(), role: "agent", busy: false, blocks: failure(err) } });
-    }
-  }, [closeStreams, follow]);
+    },
+    [closeStreams, follow],
+  );
+
+  /** What a failed open says. A conversation that is gone leaves every history list too. */
+  const openFailed = useCallback((conversationId: string, err: unknown): Block[] => {
+    if (!(err instanceof ApiError && err.status === 404)) return failure(err);
+    dispatch({ type: "forget", conversationId });
+    return [text("That conversation is gone. Say \"history\" to see the ones you have.")];
+  }, []);
+
+  /** A history row was picked: open it in a turn of its own, which waits while it loads. */
+  const openConversation = useCallback(
+    (conversationId: string) => {
+      const id = nextId();
+      dispatch({ type: "push", turn: { id, role: "agent", blocks: [], busy: true } });
+      loadConversation(conversationId).catch((err: unknown) => {
+        dispatch({ type: "settle", id, blocks: openFailed(conversationId, err) });
+      });
+    },
+    [loadConversation, openFailed],
+  );
 
   const respond = useCallback(
     async (id: string, intent: Intent, all: RepoSummary[]): Promise<Block[]> => {
@@ -174,8 +193,13 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
           conversation.current = null;
           return [text("Fresh conversation. What do you want to know?")];
         case "openChat":
-          await openConversation(intent.conversationId);
-          return [];
+          try {
+            // On success the thread is replaced, this turn with it.
+            await loadConversation(intent.conversationId);
+            return [];
+          } catch (err) {
+            return openFailed(intent.conversationId, err);
+          }
         case "deleteChat": {
           const target = intent.conversationId;
           if (!target) {
@@ -186,8 +210,9 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
             try {
               title = (await getConversation(target)).title;
             } catch (err) {
-              if (err instanceof ApiError && err.status === 404) return [text("That conversation is already gone.")];
-              throw err;
+              if (!(err instanceof ApiError && err.status === 404)) throw err;
+              dispatch({ type: "forget", conversationId: target });
+              return [text("That conversation is already gone.")];
             }
             return [{
               type: "confirm",
@@ -202,6 +227,7 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
           } catch (err) {
             if (!(err instanceof ApiError && err.status === 404)) throw err;
           }
+          dispatch({ type: "forget", conversationId: target });
           if (conversation.current?.id !== target) return [text("Deleted.")];
           conversation.current = null;
           setContextRepoId(null);
@@ -237,7 +263,7 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
         }
       }
     },
-    [refresh, openConversation, closeStreams],
+    [refresh, loadConversation, openFailed, closeStreams],
   );
 
   const run = useCallback(

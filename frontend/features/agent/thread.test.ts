@@ -59,6 +59,17 @@ describe("reducer", () => {
     ]);
   });
 
+  it("forgets a conversation in every history list, leaving the rest alone", () => {
+    const row = (id: string) => ({ id, title: id, repositories: [], updated_at: "2026-12-05T00:00:00Z" });
+    const history = (...ids: string[]): Block => ({ type: "conversations", items: ids.map(row) });
+    const note: Block = { type: "text", text: "Your recent conversations" };
+    const next = reducer([agent("a", [note, history("c1", "c2")], false), agent("b", [history("c1")], false)], {
+      type: "forget",
+      conversationId: "c1",
+    });
+    expect(next).toEqual([agent("a", [note, history("c2")], false), agent("b", [history()], false)]);
+  });
+
   it("records the decision on the confirm block at that index only", () => {
     const confirm: Block = {
       type: "confirm",

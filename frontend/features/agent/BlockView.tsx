@@ -84,6 +84,7 @@ export default function BlockView({
       );
 
     case "conversations":
+      if (block.items.length === 0) return <p className="text-sm text-muted">No conversations left.</p>;
       return (
         <ul className="divide-y divide-white/8 overflow-hidden rounded-xl border border-white/8 bg-white/[0.02]">
           {block.items.map((c) => (
