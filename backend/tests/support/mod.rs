@@ -494,6 +494,18 @@ pub mod read {
         }
     }
 
+    /// Whether the stored head has been confirmed, rather than left for the
+    /// sweep to read from GitHub.
+    pub async fn head_verified(db: &PgPool, repository_id: i64) -> bool {
+        exists(
+            db,
+            "SELECT EXISTS (SELECT 1 FROM repository_index
+                            WHERE repository_id = $1 AND head_checked_at IS NOT NULL)",
+            repository_id,
+        )
+        .await
+    }
+
     pub async fn has_live_index(db: &PgPool, repository_id: i64) -> bool {
         exists(
             db,

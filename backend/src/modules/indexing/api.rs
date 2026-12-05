@@ -166,12 +166,19 @@ pub async fn handle_purge_repository_index(
 /// live index was built from that branch, which makes the repository `stale`.
 /// A repository with no index, or an index of another branch, is `tracked:
 /// false` and changes nothing.
+///
+/// A push is a hint, not the truth: deliveries can be lost or arrive out of
+/// order. One that does not start from the head we stored is recorded but left
+/// unverified, and the head sweep reads the branch from GitHub within a minute
+/// (ADR-010 decision 6).
 #[derive(Debug)]
 pub struct RecordBranchHeadCommand {
     pub repository_id: RepositoryId,
     /// The bare branch name, without `refs/heads/`.
     pub branch: String,
     pub is_default_branch: bool,
+    /// Where the push says the branch was before it, when the delivery says.
+    pub previous_head_sha: Option<String>,
     pub head_sha: String,
 }
 

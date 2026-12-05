@@ -27,6 +27,8 @@ struct InstallationRef {
 struct PushEnvelope {
     #[serde(rename = "ref")]
     git_ref: String,
+    #[serde(default)]
+    before: Option<String>,
     after: String,
     #[serde(default)]
     deleted: bool,
@@ -46,11 +48,12 @@ pub(in crate::modules::webhooks) enum WebhookChange {
     Sync(InstallationId),
     /// The installation is gone; nothing can be fetched.
     Removed(InstallationId),
-    /// A branch now points at `head_sha`.
+    /// A branch moved from `previous_head_sha` to `head_sha`.
     BranchPushed {
         repository_id: RepositoryId,
         branch: String,
         is_default_branch: bool,
+        previous_head_sha: Option<String>,
         head_sha: String,
     },
 }
@@ -72,6 +75,7 @@ fn parse_push(body: &[u8]) -> Result<Option<WebhookChange>, AppError> {
         repository_id: RepositoryId(push.repository.id),
         is_default_branch: branch == push.repository.default_branch,
         branch: branch.to_owned(),
+        previous_head_sha: push.before,
         head_sha: push.after,
     }))
 }
@@ -178,7 +182,7 @@ mod tests {
 
     fn push(git_ref: &str, deleted: bool) -> Option<WebhookChange> {
         let body = format!(
-            r#"{{"ref":"{git_ref}","after":"abc","deleted":{deleted},"repository":{{"id":7,"default_branch":"main"}}}}"#
+            r#"{{"ref":"{git_ref}","before":"aaa","after":"abc","deleted":{deleted},"repository":{{"id":7,"default_branch":"main"}}}}"#
         );
         match parse("push", body.as_bytes()) {
             Ok(change) => change,
@@ -194,6 +198,7 @@ mod tests {
                 repository_id: RepositoryId(7),
                 branch: "main".to_owned(),
                 is_default_branch: true,
+                previous_head_sha: Some("aaa".to_owned()),
                 head_sha: "abc".to_owned(),
             })
         );

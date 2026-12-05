@@ -348,20 +348,31 @@ pub(in crate::modules::indexing) async fn complete(
         return Ok(false);
     }
 
+    // A head recorded while the job ran differs from both the commit the index
+    // had and the one it now has: it is newer than either, so it stays and the
+    // index is stale on arrival. Otherwise the branch is where it was indexed.
+    // Either way the head is left unchecked, so the sweep reads the branch from
+    // GitHub within a minute — which also catches a push to a branch that had
+    // no index to record it against.
     sqlx::query!(
         r#"
         INSERT INTO repository_index
             (repository_id, installation_id, current_job_id, commit_sha, chunk_count, indexed_at,
              head_sha, head_checked_at)
-        VALUES ($1, $2, $3, $4, $5, now(), $4, now())
+        VALUES ($1, $2, $3, $4, $5, now(), $4, NULL)
         ON CONFLICT (repository_id) DO UPDATE SET
             installation_id = EXCLUDED.installation_id,
             current_job_id = EXCLUDED.current_job_id,
             commit_sha = EXCLUDED.commit_sha,
             chunk_count = EXCLUDED.chunk_count,
             indexed_at = EXCLUDED.indexed_at,
-            head_sha = EXCLUDED.head_sha,
-            head_checked_at = EXCLUDED.head_checked_at
+            head_sha = CASE
+                WHEN repository_index.head_sha IS NULL
+                  OR repository_index.head_sha = repository_index.commit_sha
+                THEN EXCLUDED.commit_sha
+                ELSE repository_index.head_sha
+            END,
+            head_checked_at = NULL
         "#,
         job.repository_id.0,
         job.installation_id.0,
@@ -601,6 +612,7 @@ pub(in crate::modules::indexing) async fn indexed_ref(
     .map_err(AppError::internal)
 }
 
+/// A head read from GitHub itself, so it is verified.
 pub(in crate::modules::indexing) async fn record_head(
     repository_id: RepositoryId,
     head_sha: &str,
@@ -612,6 +624,37 @@ pub(in crate::modules::indexing) async fn record_head(
         WHERE repository_id = $1
         "#,
         repository_id.0,
+        head_sha
+    )
+    .execute(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(())
+}
+
+/// A head a push delivery reported. It is verified only when the push started
+/// from the head we hold; a gap means a delivery was lost or arrived out of
+/// order, so the head is left unchecked for the sweep to read from GitHub. A
+/// repeat of the delivery we already applied changes nothing.
+pub(in crate::modules::indexing) async fn record_pushed_head(
+    repository_id: RepositoryId,
+    previous_head_sha: Option<&str>,
+    head_sha: &str,
+    db: &PgPool,
+) -> Result<(), AppError> {
+    sqlx::query!(
+        r#"
+        UPDATE repository_index
+        SET head_checked_at = CASE
+                WHEN head_sha = $3 THEN head_checked_at
+                WHEN head_sha = $2 THEN now()
+                ELSE NULL
+            END,
+            head_sha = $3
+        WHERE repository_id = $1
+        "#,
+        repository_id.0,
+        previous_head_sha,
         head_sha
     )
     .execute(db)
@@ -633,15 +676,172 @@ mod tests {
         c.to_string().repeat(40)
     }
 
+    /// `claim_next` takes the oldest queued job anywhere and `recover_stale`
+    /// sweeps every quiet job, so tests that queue or claim take turns. Tests
+    /// that only write running jobs and live indexes need not.
+    static QUEUE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    async fn exec(
+        db: &PgPool,
+        query: sqlx::query::Query<'_, sqlx::Postgres, sqlx::postgres::PgArguments>,
+    ) -> Result<(), AppError> {
+        query.execute(db).await.map_err(AppError::internal)?;
+        Ok(())
+    }
+
+    /// A finished job and the live index it built at `commit`, with the branch
+    /// last seen at `head`.
+    async fn live_index(
+        db: &PgPool,
+        repository_id: RepositoryId,
+        installation_id: InstallationId,
+        commit: &str,
+        head: &str,
+    ) -> Result<(), AppError> {
+        let job_id = Uuid::new_v4();
+        exec(
+            db,
+            sqlx::query(
+                "INSERT INTO index_jobs
+                     (id, repository_id, installation_id, full_name, git_ref, commit_sha,
+                      status, attempts, chunk_count, finished_at)
+                 VALUES ($1, $2, $3, 'tester/app', 'HEAD', $4, 'succeeded', 1, 1, now())",
+            )
+            .bind(job_id)
+            .bind(repository_id.0)
+            .bind(installation_id.0)
+            .bind(commit),
+        )
+        .await?;
+        exec(
+            db,
+            sqlx::query(
+                "INSERT INTO repository_index
+                     (repository_id, installation_id, current_job_id, commit_sha, chunk_count,
+                      indexed_at, head_sha, head_checked_at)
+                 VALUES ($1, $2, $3, $4, 1, now(), $5, now())",
+            )
+            .bind(repository_id.0)
+            .bind(installation_id.0)
+            .bind(job_id)
+            .bind(commit)
+            .bind(head),
+        )
+        .await
+    }
+
+    /// A job some worker is running, as `claim_next` would have returned it.
+    async fn running_job(
+        db: &PgPool,
+        repository_id: RepositoryId,
+        installation_id: InstallationId,
+        commit: &str,
+    ) -> Result<JobRecord, AppError> {
+        let id = IndexJobId(Uuid::new_v4());
+        exec(
+            db,
+            sqlx::query(
+                "INSERT INTO index_jobs
+                     (id, repository_id, installation_id, full_name, git_ref, commit_sha,
+                      status, stage, attempts, started_at, heartbeat_at)
+                 VALUES ($1, $2, $3, 'tester/app', 'HEAD', $4, 'running', 'embedding', 1,
+                         now(), now())",
+            )
+            .bind(id.0)
+            .bind(repository_id.0)
+            .bind(installation_id.0)
+            .bind(commit),
+        )
+        .await?;
+        Ok(JobRecord {
+            id,
+            repository_id,
+            installation_id,
+            full_name: RepoFullName("tester/app".to_owned()),
+            git_ref: "HEAD".to_owned(),
+            status: JobStatus::Running,
+            stage: Some(JobStage::Embedding),
+            attempt: 1,
+            commit_sha: Some(commit.to_owned()),
+        })
+    }
+
+    async fn head(
+        db: &PgPool,
+        repository_id: RepositoryId,
+    ) -> Result<(Option<String>, bool), AppError> {
+        let row: (Option<String>, bool) = sqlx::query_as(
+            "SELECT head_sha, head_checked_at IS NOT NULL FROM repository_index
+             WHERE repository_id = $1",
+        )
+        .bind(repository_id.0)
+        .fetch_one(db)
+        .await
+        .map_err(AppError::internal)?;
+        Ok(row)
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn completing_keeps_a_head_recorded_while_the_job_ran() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let (repository_id, installation_id) = (RepositoryId(unique()), InstallationId(unique()));
+        live_index(&db, repository_id, installation_id, &sha('a'), &sha('a')).await?;
+        let job = running_job(&db, repository_id, installation_id, &sha('b')).await?;
+
+        record_pushed_head(repository_id, Some(&sha('a')), &sha('c'), &db).await?;
+        assert!(complete(&job, &sha('b'), 1, &db).await?);
+
+        assert_eq!(head(&db, repository_id).await?, (Some(sha('c')), false));
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn completing_moves_an_unmoved_head_to_the_new_commit() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let (repository_id, installation_id) = (RepositoryId(unique()), InstallationId(unique()));
+        live_index(&db, repository_id, installation_id, &sha('a'), &sha('a')).await?;
+        let job = running_job(&db, repository_id, installation_id, &sha('b')).await?;
+
+        assert!(complete(&job, &sha('b'), 1, &db).await?);
+
+        // Unchecked even so: the sweep confirms where the branch is now.
+        assert_eq!(head(&db, repository_id).await?, (Some(sha('b')), false));
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn a_push_is_trusted_only_when_it_follows_the_stored_head() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let (repository_id, installation_id) = (RepositoryId(unique()), InstallationId(unique()));
+        live_index(&db, repository_id, installation_id, &sha('a'), &sha('a')).await?;
+
+        record_pushed_head(repository_id, Some(&sha('a')), &sha('b'), &db).await?;
+        assert_eq!(head(&db, repository_id).await?, (Some(sha('b')), true));
+
+        // The same delivery again changes nothing.
+        record_pushed_head(repository_id, Some(&sha('a')), &sha('b'), &db).await?;
+        assert_eq!(head(&db, repository_id).await?, (Some(sha('b')), true));
+
+        // A push from somewhere else: a delivery was lost, or this one is late.
+        record_pushed_head(repository_id, Some(&sha('x')), &sha('d'), &db).await?;
+        assert_eq!(head(&db, repository_id).await?, (Some(sha('d')), false));
+        Ok(())
+    }
+
     #[tokio::test]
     #[ignore = "needs Postgres from docker-compose.dev.yml"]
     async fn a_lost_attempt_cannot_write_once_recovery_hands_the_job_on() -> Result<(), AppError> {
+        let _queue = QUEUE.lock().await;
         let db = test_db::pool().await;
-        // `claim_next` takes the oldest queued job anywhere, so this test owns
-        // the test database's queue while it runs.
+        // Queued jobs and quiet running ones left by earlier runs would be
+        // claimed or recovered here in place of this test's own.
         sqlx::query(
             "UPDATE index_jobs SET status = 'cancelled', stage = NULL, finished_at = now()
-             WHERE status IN ('queued', 'running')",
+             WHERE status = 'queued'
+                OR (status = 'running' AND heartbeat_at < now() - interval '10 minutes')",
         )
         .execute(&db)
         .await
@@ -700,37 +900,12 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs Postgres from docker-compose.dev.yml"]
     async fn purging_a_repository_leaves_its_neighbours_alone() -> Result<(), AppError> {
+        let _queue = QUEUE.lock().await;
         let db = test_db::pool().await;
         let installation_id = InstallationId(unique());
         let (gone, kept) = (RepositoryId(unique()), RepositoryId(unique()));
         for repository_id in [gone, kept] {
-            let job_id = Uuid::new_v4();
-            sqlx::query(
-                "INSERT INTO index_jobs
-                     (id, repository_id, installation_id, full_name, git_ref, commit_sha,
-                      status, attempts, chunk_count, finished_at)
-                 VALUES ($1, $2, $3, 'tester/app', 'HEAD', $4, 'succeeded', 1, 1, now())",
-            )
-            .bind(job_id)
-            .bind(repository_id.0)
-            .bind(installation_id.0)
-            .bind(sha('a'))
-            .execute(&db)
-            .await
-            .map_err(AppError::internal)?;
-            sqlx::query(
-                "INSERT INTO repository_index
-                     (repository_id, installation_id, current_job_id, commit_sha, chunk_count,
-                      indexed_at)
-                 VALUES ($1, $2, $3, $4, 1, now())",
-            )
-            .bind(repository_id.0)
-            .bind(installation_id.0)
-            .bind(job_id)
-            .bind(sha('a'))
-            .execute(&db)
-            .await
-            .map_err(AppError::internal)?;
+            live_index(&db, repository_id, installation_id, &sha('a'), &sha('a')).await?;
         }
         let queued = NewJob {
             repository_id: gone,

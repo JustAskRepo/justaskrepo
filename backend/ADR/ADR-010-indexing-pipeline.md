@@ -88,6 +88,17 @@ from older code. The head is updated by:
 - **On request.** `GET /api/repositories?refresh=1` checks the user's indexed repositories
   at once (`CheckIndexHeadsCommand`).
 
+A push is a hint, not the truth, because deliveries can be lost or arrive out of order:
+
+- **A push that skips a head:** if its `before` is not the stored head, its head is
+  recorded but left unchecked. The sweep takes unchecked heads first and reads the branch
+  from GitHub within a minute.
+- **Completing a job:** a head recorded while the job ran differs from both the old and the
+  new commit. It is newer than either, so completing keeps it. Otherwise the head becomes
+  the indexed commit.
+- **After every job:** the head is left unchecked for the sweep to confirm. This also catches
+  a push that arrived before the repository had an index to record it against.
+
 Staleness is reported, not acted on: re-indexing stays a user decision.
 
 ## Rationale

@@ -44,6 +44,27 @@ async fn a_push_to_the_indexed_branch_records_the_new_head() {
         read::head_sha(stack.db(), repo).await.as_deref(),
         Some("bbbb")
     );
+    assert!(read::head_verified(stack.db(), repo).await);
+}
+
+#[tokio::test]
+#[ignore = "needs the local stack (docker-compose.dev.yml)"]
+async fn a_push_that_skips_the_stored_head_is_left_for_the_sweep_to_verify() {
+    let stack = start().await;
+    let repo = unique_id();
+    seed::live_index(stack.db(), repo, unique_id(), "tester/app", "aaaa").await;
+
+    // Starts from a commit we never saw: a delivery was lost, or this one is late.
+    let res = stack
+        .webhook("push", &push(repo, "refs/heads/main", "eeee", "ffff"))
+        .await;
+
+    assert_eq!(res.status(), 204);
+    assert_eq!(
+        read::head_sha(stack.db(), repo).await.as_deref(),
+        Some("ffff")
+    );
+    assert!(!read::head_verified(stack.db(), repo).await);
 }
 
 #[tokio::test]

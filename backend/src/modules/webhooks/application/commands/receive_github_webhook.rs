@@ -66,6 +66,7 @@ pub(crate) async fn run(
             repository_id,
             branch,
             is_default_branch,
+            previous_head_sha,
             head_sha,
         } => {
             let recorded = handle_record_branch_head(
@@ -73,6 +74,7 @@ pub(crate) async fn run(
                     repository_id,
                     branch,
                     is_default_branch,
+                    previous_head_sha,
                     head_sha,
                 },
                 ctx,

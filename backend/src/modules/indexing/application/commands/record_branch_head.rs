@@ -16,6 +16,12 @@ pub(crate) async fn run(
     if !tracks_branch(&git_ref, &cmd.branch, cmd.is_default_branch) {
         return Ok(RecordBranchHeadResponse { tracked: false });
     }
-    job_repository::record_head(cmd.repository_id, &cmd.head_sha, db).await?;
+    job_repository::record_pushed_head(
+        cmd.repository_id,
+        cmd.previous_head_sha.as_deref(),
+        &cmd.head_sha,
+        db,
+    )
+    .await?;
     Ok(RecordBranchHeadResponse { tracked: true })
 }
