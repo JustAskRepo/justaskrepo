@@ -258,7 +258,8 @@ async fn send_message(
 }
 
 /// The repositories asked for, as `installations` says this user may see them.
-/// One the user cannot see is `404` — the same as one that does not exist.
+/// One the user cannot see is `404` — the same as one that does not exist. A
+/// repository asked for twice counts once.
 async fn visible_repositories(
     ctx: &AppContext,
     user_id: UserId,
@@ -271,8 +272,10 @@ async fn visible_repositories(
             .map(|r| (r.repository_id.0, r))
             .collect();
 
+    let mut seen = HashSet::new();
     requested
         .iter()
+        .filter(|raw| seen.insert(raw.as_str()))
         .map(|raw| {
             let repo = raw
                 .parse::<i64>()

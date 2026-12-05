@@ -11,5 +11,5 @@ pub(crate) async fn run(cmd: FailReplyCommand, db: &PgPool) -> Result<(), AppErr
     {
         return Err(AppError::NotFound { resource: "reply" });
     }
-    conversation_repository::fail_reply(cmd.reply_id, &cmd.reason, "", db).await
+    conversation_repository::fail_reply(cmd.reply_id, &cmd.reason, "", &[], db).await
 }

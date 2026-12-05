@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, role, content, status, citations::text AS \"citations!\", error, created_at\n        FROM messages\n        WHERE conversation_id = $1\n          AND ($2::uuid IS NULL\n               OR created_at < (SELECT created_at FROM messages WHERE id = $2))\n        ORDER BY created_at, role DESC\n        ",
+  "query": "\n        SELECT id, role, content, status, citations::text AS \"citations!\", error, created_at\n        FROM messages\n        WHERE conversation_id = $1\n          AND ($2::uuid IS NULL OR seq < (SELECT seq FROM messages WHERE id = $2))\n        ORDER BY seq\n        ",
   "describe": {
     "columns": [
       {
@@ -92,5 +92,5 @@
       false
     ]
   },
-  "hash": "7a40a7dcb69ad2c560f264fab265320d92b45713c71bc7a5a9824c7ea2d32fb8"
+  "hash": "7961112bb2f28ecc6bacff00f8d86a8fb44fe48911f854dc12bf0b766d9ea201"
 }

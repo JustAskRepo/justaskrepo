@@ -60,7 +60,7 @@ export default function Answer({
         </p>
       )}
 
-      {state === "done" && cited.length > 0 && (
+      {(state === "done" || state === "failed") && cited.length > 0 && (
         <details className="group text-xs text-muted">
           <summary className="cursor-pointer select-none list-none text-faint hover:text-muted">
             {cited.length} source{cited.length === 1 ? "" : "s"}

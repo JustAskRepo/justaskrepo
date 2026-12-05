@@ -179,14 +179,14 @@ async fn generate(
         (Ok(answer), Some(reason)) => {
             tracing::warn!(%reply_id, reason, "answer ended early");
             let message = format!("{reason}.");
-            conversation_repository::fail_reply(reply_id, &message, &answer, &db)
+            conversation_repository::fail_reply(reply_id, &message, &answer, &citations, &db)
                 .await
                 .map(|()| ReplyEvent::Failed { message })
         }
         (Err(error), _) => {
             tracing::warn!(%error, %reply_id, "answer generation failed");
             let message = user_message(&error);
-            conversation_repository::fail_reply(reply_id, &message, &partial, &db)
+            conversation_repository::fail_reply(reply_id, &message, &partial, &citations, &db)
                 .await
                 .map(|()| ReplyEvent::Failed { message })
         }

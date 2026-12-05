@@ -39,7 +39,12 @@ cancel the answer: it is stored when it completes.
 
 An answer is `complete` only when Gemini ends it with `STOP`. A stream that ends with
 another finish reason (recitation, safety, length) or none at all is stored `failed` with
-its partial text and a reason the user can act on.
+its partial text, the sources it was given (so its `[n]` markers still link), and a reason
+the user can act on.
+
+Messages are ordered by `messages.seq`, an identity column, not by timestamp. The question
+and its answer are inserted in one transaction and can share a `created_at`, and the
+history read for an answer is "every message before it", which a tie would cut short.
 
 Streaming an answer that is already `complete` or `failed` replays it from the row. An
 answer left `pending` or `streaming` for three minutes is presumed abandoned. A new

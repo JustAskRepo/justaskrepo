@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO messages (id, conversation_id, role, content, status)\n        VALUES ($1, $2, 'assistant', '', 'pending')\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9c14eb0b60a1f04e7eb281faec18b92c12e0a22c3ffc594580e7a96d1dd20346"
+}

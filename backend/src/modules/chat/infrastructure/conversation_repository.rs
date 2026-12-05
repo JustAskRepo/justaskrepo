@@ -56,16 +56,26 @@ async fn insert_exchange(
 ) -> Result<NewExchange, AppError> {
     let message_id = Uuid::new_v4();
     let reply_id = Uuid::new_v4();
+    // Two statements, so the question always takes the lower `seq`.
     sqlx::query!(
         r#"
         INSERT INTO messages (id, conversation_id, role, content, status)
-        VALUES ($1, $3, 'user', $4, 'complete'),
-               ($2, $3, 'assistant', '', 'pending')
+        VALUES ($1, $2, 'user', $3, 'complete')
         "#,
         message_id,
-        reply_id,
         conversation_id.0,
         question
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(AppError::internal)?;
+    sqlx::query!(
+        r#"
+        INSERT INTO messages (id, conversation_id, role, content, status)
+        VALUES ($1, $2, 'assistant', '', 'pending')
+        "#,
+        reply_id,
+        conversation_id.0
     )
     .execute(&mut **tx)
     .await
@@ -251,7 +261,8 @@ pub(in crate::modules::chat) async fn repositories(
 }
 
 /// Every message in the conversation, oldest first. With `before`, only the
-/// ones written before that message.
+/// ones written before that message. Ordered by `seq`: a question and its
+/// answer can share a timestamp.
 pub(in crate::modules::chat) async fn messages(
     conversation_id: ConversationId,
     before: Option<MessageId>,
@@ -262,9 +273,8 @@ pub(in crate::modules::chat) async fn messages(
         SELECT id, role, content, status, citations::text AS "citations!", error, created_at
         FROM messages
         WHERE conversation_id = $1
-          AND ($2::uuid IS NULL
-               OR created_at < (SELECT created_at FROM messages WHERE id = $2))
-        ORDER BY created_at, role DESC
+          AND ($2::uuid IS NULL OR seq < (SELECT seq FROM messages WHERE id = $2))
+        ORDER BY seq
         "#,
         conversation_id.0,
         before.map(|m| m.0)
@@ -337,22 +347,28 @@ pub(in crate::modules::chat) async fn complete_reply(
     Ok(())
 }
 
-/// Fails an answer that is not finished. A settled one is left alone.
+/// Fails an answer that is not finished, keeping what was written of it and
+/// the sources it could cite, so its `[n]` markers still resolve. A settled
+/// answer is left alone.
 pub(in crate::modules::chat) async fn fail_reply(
     reply_id: MessageId,
     reason: &str,
     partial: &str,
+    cited: &[Citation],
     db: &PgPool,
 ) -> Result<(), AppError> {
+    let cited = serde_json::to_string(cited).map_err(AppError::internal)?;
     sqlx::query!(
         r#"
         UPDATE messages
-        SET status = 'failed', error = $2, content = $3, updated_at = now()
+        SET status = 'failed', error = $2, content = $3, citations = $4::text::jsonb,
+            updated_at = now()
         WHERE id = $1 AND status IN ('pending', 'streaming')
         "#,
         reply_id.0,
         reason,
-        partial
+        partial,
+        cited
     )
     .execute(db)
     .await
@@ -578,6 +594,76 @@ mod tests {
 
         assert_eq!(delete_for_installation(other_installation, &db).await?, 1);
         assert!(!exists(&db, elsewhere).await?);
+        Ok(())
+    }
+
+    async fn started(db: &PgPool, user: UserId) -> Result<NewExchange, AppError> {
+        let repository = ConversationRepository {
+            repository_id: RepositoryId(unique()),
+            installation_id: InstallationId(unique()),
+            full_name: RepoFullName("tester/app".to_owned()),
+        };
+        create_conversation(user, "probe", &[repository], "first?", db).await
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn a_conversation_reads_back_in_the_order_it_was_written() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let alice = user(&db).await?;
+        let first = started(&db, alice).await?;
+        complete_reply(first.reply_id, "first answer", &[], &db).await?;
+        let second = append_question(alice, first.conversation_id, "second?", &db).await?;
+
+        let ids =
+            |records: Vec<MessageRecord>| records.into_iter().map(|m| m.id.0).collect::<Vec<_>>();
+        assert_eq!(
+            ids(messages(first.conversation_id, None, &db).await?),
+            [
+                first.message_id.0,
+                first.reply_id.0,
+                second.message_id.0,
+                second.reply_id.0
+            ]
+        );
+        assert_eq!(
+            ids(messages(first.conversation_id, Some(second.reply_id), &db).await?),
+            [first.message_id.0, first.reply_id.0, second.message_id.0]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Postgres from docker-compose.dev.yml"]
+    async fn a_failed_answer_keeps_its_text_reason_and_sources() -> Result<(), AppError> {
+        let db = test_db::pool().await;
+        let alice = user(&db).await?;
+        let exchange = started(&db, alice).await?;
+        let source = Citation {
+            number: 1,
+            repository: "tester/app".to_owned(),
+            commit_sha: "abc".to_owned(),
+            path: "src/lib.rs".to_owned(),
+            start_line: 1,
+            end_line: 9,
+        };
+        fail_reply(
+            exchange.reply_id,
+            "Cut off.",
+            "partial [1]",
+            std::slice::from_ref(&source),
+            &db,
+        )
+        .await?;
+        fail_reply(exchange.reply_id, "again", "", &[], &db).await?;
+
+        let reply = find_reply(alice, exchange.reply_id, &db)
+            .await?
+            .ok_or(AppError::NotFound { resource: "reply" })?;
+        assert_eq!(reply.status, MessageStatus::Failed);
+        assert_eq!(reply.content, "partial [1]");
+        assert_eq!(reply.error.as_deref(), Some("Cut off."));
+        assert_eq!(reply.citations, [source]);
         Ok(())
     }
 }

@@ -1,5 +1,6 @@
 use serde_json::Value;
 
+use crate::modules::chat::domain::conversation::first_of_each;
 use crate::shared_kernel::types::{ConversationId, RepositoryId};
 
 /// Most repositories one prompt can act on by name before it is a typo rather
@@ -89,16 +90,15 @@ const FILTERS: &[&str] = &[
 pub(crate) fn resolve(tool: &str, args: &Value, prompt: &str, at: Situation<'_>) -> PromptIntent {
     let Situation { repos, focused, .. } = at;
     let named = || -> Vec<RepositoryId> {
-        let mut ids: Vec<RepositoryId> = args
+        let found = args
             .get("repositories")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .filter_map(|name| find(name, repos))
-            .take(MAX_NAMED)
-            .collect();
-        ids.dedup();
+            .filter_map(|name| find(name, repos));
+        let mut ids = first_of_each(found, |id| *id);
+        ids.truncate(MAX_NAMED);
         ids
     };
     let or_focused = |ids: Vec<RepositoryId>| {
@@ -318,6 +318,22 @@ mod tests {
         assert_eq!(
             intent,
             PromptIntent::Status {
+                repository_ids: vec![RepositoryId(1), RepositoryId(3)]
+            }
+        );
+    }
+
+    #[test]
+    fn a_repository_named_twice_counts_once_wherever_it_appears() {
+        let intent = resolve(
+            "index_repositories",
+            &json!({ "repositories": ["acme/api", "other/web", "@api"] }),
+            "",
+            at(&repos(), None),
+        );
+        assert_eq!(
+            intent,
+            PromptIntent::Index {
                 repository_ids: vec![RepositoryId(1), RepositoryId(3)]
             }
         );

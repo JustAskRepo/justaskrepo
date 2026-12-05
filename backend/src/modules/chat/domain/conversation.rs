@@ -104,9 +104,30 @@ pub(crate) fn title_from(question: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
+/// Each item once, in the order first named. A conversation lists a repository
+/// once (`conversation_repositories` is keyed on the pair), and a prompt can
+/// name one twice.
+pub(crate) fn first_of_each<T, K: PartialEq>(
+    items: impl IntoIterator<Item = T>,
+    key: impl Fn(&T) -> K,
+) -> Vec<T> {
+    let mut kept: Vec<T> = Vec::new();
+    for item in items {
+        if !kept.iter().any(|seen| key(seen) == key(&item)) {
+            kept.push(item);
+        }
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeats_are_dropped_wherever_they_fall() {
+        assert_eq!(first_of_each([3, 1, 3, 2, 1], |n| *n), vec![3, 1, 2]);
+    }
 
     #[test]
     fn title_is_the_first_line() {

@@ -2,7 +2,7 @@ use chrono::Utc;
 
 use crate::infrastructure::AppContext;
 use crate::modules::chat::api::{SendMessageCommand, SendMessageResponse};
-use crate::modules::chat::domain::conversation::{MAX_REPOSITORIES, title_from};
+use crate::modules::chat::domain::conversation::{MAX_REPOSITORIES, first_of_each, title_from};
 use crate::modules::chat::domain::events::ConversationCreatedEvent;
 use crate::modules::chat::infrastructure::conversation_repository;
 use crate::shared_kernel::error::AppError;
@@ -38,12 +38,13 @@ pub(crate) async fn run(
         });
     }
 
-    if cmd.repositories.is_empty() {
+    let repositories = first_of_each(cmd.repositories, |r| r.repository_id);
+    if repositories.is_empty() {
         return Err(AppError::Validation(
             "pick at least one repository to ask about".to_owned(),
         ));
     }
-    if cmd.repositories.len() > MAX_REPOSITORIES {
+    if repositories.len() > MAX_REPOSITORIES {
         return Err(AppError::Validation(format!(
             "a conversation can cover at most {MAX_REPOSITORIES} repositories"
         )));
@@ -52,7 +53,7 @@ pub(crate) async fn run(
     let exchange = conversation_repository::create_conversation(
         cmd.user_id,
         &title_from(question),
-        &cmd.repositories,
+        &repositories,
         question,
         &ctx.db,
     )
