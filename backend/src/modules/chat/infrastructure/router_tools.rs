@@ -41,14 +41,13 @@ pub(in crate::modules::chat) fn declarations() -> Value {
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "repositories": repositories,
                     "selection": {
                         "type": "string",
-                        "enum": ["named", "all", "stale", "failed", "never_indexed", "attention"],
-                        "description": "named uses `repositories`; the others select by state."
-                    },
-                    "repositories": repositories
-                },
-                "required": ["selection"]
+                        "enum": ["all", "stale", "failed", "never_indexed", "attention"],
+                        "description": "Only when the user asks for a group by state, as in \"re-index everything\" or \"the stale ones\"; attention means stale or failed. Leave it out otherwise, a bare \"re-index\" included."
+                    }
+                }
             }
         },
         {

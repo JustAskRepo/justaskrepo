@@ -258,7 +258,10 @@ Call exactly one tool for the user's message.
 ask_about_code. Follow-ups in a conversation are questions too.
 - Requests to see repositories or which ones need attention: list_repositories.
 - Progress or state of particular repositories: show_status.
-- Indexing, re-indexing, or bringing an index up to date: index_repositories.
+- Indexing, re-indexing, or bringing an index up to date: index_repositories. Give it a \
+selection only when the user names a group: \"re-index everything\" is all, \"index the stale \
+ones\" is stale. \"Re-index\" or \"re-index it\" alone means the focused repository: no \
+selection and no names.
 - Adding or connecting repositories: install_app. Syncing with GitHub or checking for new \
 commits: refresh_repositories.
 - Listing past conversations: show_history. Starting over: new_conversation.
@@ -269,8 +272,9 @@ past conversation has the same title: asking again means answering again.
 - Greetings, thanks, questions about this app, or anything else: reply, in one or two short \
 sentences.
 
-Name repositories exactly as listed, and conversations by their number. Never name one that \
-is not listed.";
+A message that names no repository is about the focused one, when there is one. Name \
+repositories exactly as listed, and conversations by their number. Never name one that is \
+not listed.";
 
 #[cfg(test)]
 mod tests {
@@ -373,6 +377,21 @@ mod tests {
             PromptIntent::Ask {
                 repository_ids: vec![RepositoryId(2)],
                 question: "why?".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn indexing_with_no_names_and_no_group_means_the_focused_repository() {
+        assert_eq!(
+            resolve(
+                "index_repositories",
+                &json!({}),
+                "reindex",
+                at(&repos(), Some(RepositoryId(2)))
+            ),
+            PromptIntent::Index {
+                repository_ids: vec![RepositoryId(2)]
             }
         );
     }

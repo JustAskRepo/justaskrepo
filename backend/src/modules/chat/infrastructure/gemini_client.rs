@@ -207,7 +207,7 @@ impl Generator<'_> {
             .flat_map(|c| c.parts)
             .find_map(|p| p.function_call)
             .ok_or(AppError::Unavailable { service: "gemini" })?;
-        tracing::debug!(tool = %call.name, ms = started.elapsed().as_millis(), "prompt routed");
+        tracing::debug!(tool = %call.name, args = %call.args, ms = started.elapsed().as_millis(), "prompt routed");
         Ok((call.name, call.args))
     }
 
