@@ -29,6 +29,12 @@ authorization: it embeds the text as a retrieval query, filters each repository 
 generation (ADR-010 §4), and reports repositories with no index as `unindexed` rather than
 failing.
 
+The search text is the question, with the previous question prepended for a follow-up.
+That rule is also public on its own, as `GetSearchTextQuery { question, earlier_questions }`,
+so the retrieval evaluation (`eval/README.md`) measures the text chat really searches by.
+Any change to the rule, such as rewriting follow-ups into standalone questions, goes
+behind that query and is measured by the same run.
+
 **2. Asking and answering are two requests; generation is detached from both.**
 
 `POST /api/chat/messages` stores the question and an empty `pending` answer and returns at
@@ -130,6 +136,9 @@ losing access says nothing about another member's, so only theirs go.
 - `chat` or `indexing` moves out of the process (ARCHITECTURE.md §10). Decision 1 becomes
   an HTTP call from the route, and decision 2 needs a shared channel (Valkey streams) so
   any instance can serve a reconnect.
+- The retrieval evaluation shows follow-ups ranking their answer lower than standalone
+  questions on a set large enough to trust (`eval/README.md`). Rewriting follow-ups then
+  earns its extra Gemini call before the first token.
 - Agentic answers (tool calls that search more than once per answer) arrive. Retrieval
   then has to move inside the generation loop, which revisits decision 1.
 - Multi-instance deployment, where the instance holding the channel is not the one a

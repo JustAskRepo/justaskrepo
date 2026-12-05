@@ -2,6 +2,7 @@
 pub(crate) mod get_conversation;
 pub(crate) mod get_prompt_intent;
 pub(crate) mod get_reply_context;
+pub(crate) mod get_search_text;
 pub(crate) mod list_conversations;
 
 use crate::modules::chat::api::CitationResponse;

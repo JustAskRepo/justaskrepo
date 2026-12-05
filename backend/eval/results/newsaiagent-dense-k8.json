@@ -1,0 +1,1259 @@
+{
+  "label": "dense-k8",
+  "set": "eval/retrieval/newsaiagent.json",
+  "repository": "aarya626/NewsAIAgent",
+  "labelled_commit": "596497008cb1fec88107949f836e35d0ae4a21a3",
+  "indexed_commit": "596497008cb1fec88107949f836e35d0ae4a21a3",
+  "k": 8,
+  "summary": {
+    "all": {
+      "questions": 23,
+      "mrr": 0.8985507246376813,
+      "hit_at_1": 0.8260869565217391,
+      "recall_at_3": 0.9782608695652174,
+      "recall_at_k": 0.9782608695652174
+    },
+    "concept": {
+      "questions": 12,
+      "mrr": 0.9027777777777778,
+      "hit_at_1": 0.8333333333333334,
+      "recall_at_3": 0.9583333333333334,
+      "recall_at_k": 0.9583333333333334
+    },
+    "follow_up": {
+      "questions": 5,
+      "mrr": 0.7666666666666666,
+      "hit_at_1": 0.6,
+      "recall_at_3": 1.0,
+      "recall_at_k": 1.0
+    },
+    "identifier": {
+      "questions": 6,
+      "mrr": 1.0,
+      "hit_at_1": 1.0,
+      "recall_at_3": 1.0,
+      "recall_at_k": 1.0
+    }
+  },
+  "results": [
+    {
+      "id": "sentiment-label",
+      "kind": "concept",
+      "search_text": "How does it decide whether an article is positive or negative?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 82,
+          "end_line": 171
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 68,
+          "end_line": 89
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        },
+        {
+          "path": "README.md",
+          "start_line": 1,
+          "end_line": 62
+        },
+        {
+          "path": "streamlit_main.py",
+          "start_line": 11,
+          "end_line": 29
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        }
+      ]
+    },
+    {
+      "id": "credibility-rule",
+      "kind": "concept",
+      "search_text": "How trustworthy is a news source judged to be?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 82,
+          "end_line": 171
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "README.md",
+          "start_line": 1,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/main.py",
+          "start_line": 1,
+          "end_line": 13
+        }
+      ]
+    },
+    {
+      "id": "llm-choice",
+      "kind": "concept",
+      "search_text": "Which language model does the app use, and how creative is it set to be?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 1,
+          "end_line": 16
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 68,
+          "end_line": 89
+        },
+        {
+          "path": "streamlit_main.py",
+          "start_line": 1,
+          "end_line": 10
+        },
+        {
+          "path": "crewgooglegemini/main.py",
+          "start_line": 1,
+          "end_line": 13
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 1,
+          "end_line": 17
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 28,
+          "end_line": 39
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        }
+      ]
+    },
+    {
+      "id": "run-order",
+      "kind": "concept",
+      "search_text": "In what order do the agents do their work?",
+      "scores": {
+        "first_relevant": 3,
+        "reciprocal_rank": 0.3333333333333333,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 1,
+          "end_line": 3
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 28,
+          "end_line": 39
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 1,
+          "end_line": 16
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 40,
+          "end_line": 50
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        }
+      ]
+    },
+    {
+      "id": "scraping",
+      "kind": "concept",
+      "search_text": "How are web pages scraped for the article text?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 41,
+          "end_line": 67
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 40,
+          "end_line": 50
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        },
+        {
+          "path": "streamlit_main.py",
+          "start_line": 1,
+          "end_line": 10
+        },
+        {
+          "path": "README.md",
+          "start_line": 1,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 1,
+          "end_line": 17
+        }
+      ]
+    },
+    {
+      "id": "secrets",
+      "kind": "concept",
+      "search_text": "Where do the API keys come from?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 1,
+          "end_line": 17
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 1,
+          "end_line": 16
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/main.py",
+          "start_line": 1,
+          "end_line": 13
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 82,
+          "end_line": 171
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        }
+      ]
+    },
+    {
+      "id": "outputs",
+      "kind": "concept",
+      "search_text": "What files does the pipeline write its results to?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 20,
+          "end_line": 40
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 68,
+          "end_line": 89
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 41,
+          "end_line": 67
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 1,
+          "end_line": 3
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 28,
+          "end_line": 39
+        },
+        {
+          "path": "streamlit_main.py",
+          "start_line": 11,
+          "end_line": 29
+        }
+      ]
+    },
+    {
+      "id": "cli-topic",
+      "kind": "concept",
+      "search_text": "Where does the command-line version ask the user for a topic?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/main.py",
+          "start_line": 1,
+          "end_line": 13
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        },
+        {
+          "path": "streamlit_main.py",
+          "start_line": 1,
+          "end_line": 10
+        },
+        {
+          "path": "README.md",
+          "start_line": 1,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 20,
+          "end_line": 40
+        },
+        {
+          "path": "streamlit_main.py",
+          "start_line": 11,
+          "end_line": 29
+        }
+      ]
+    },
+    {
+      "id": "web-ui",
+      "kind": "concept",
+      "search_text": "What does the web page show once an article is analysed?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "streamlit_main.py",
+          "start_line": 11,
+          "end_line": 29
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 82,
+          "end_line": 171
+        },
+        {
+          "path": "streamlit_main.py",
+          "start_line": 1,
+          "end_line": 10
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "README.md",
+          "start_line": 1,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 68,
+          "end_line": 89
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        }
+      ]
+    },
+    {
+      "id": "deps",
+      "kind": "concept",
+      "search_text": "Which Python packages does the project need?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "requirements.txt",
+          "start_line": 1,
+          "end_line": 7
+        },
+        {
+          "path": "README.md",
+          "start_line": 1,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 1,
+          "end_line": 17
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 68,
+          "end_line": 89
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 1,
+          "end_line": 3
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        }
+      ]
+    },
+    {
+      "id": "crawl-limit",
+      "kind": "concept",
+      "search_text": "How much text is kept from each crawled article?",
+      "scores": {
+        "first_relevant": 2,
+        "reciprocal_rank": 0.5,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 41,
+          "end_line": 67
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 40,
+          "end_line": 50
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 20,
+          "end_line": 40
+        },
+        {
+          "path": "crewgooglegemini/main.py",
+          "start_line": 1,
+          "end_line": 13
+        },
+        {
+          "path": "streamlit_main.py",
+          "start_line": 1,
+          "end_line": 10
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        }
+      ]
+    },
+    {
+      "id": "finding-sources",
+      "kind": "concept",
+      "search_text": "Which part searches the internet for news sources?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 0.5,
+        "recall_at_k": 0.5
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 40,
+          "end_line": 50
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 41,
+          "end_line": 67
+        },
+        {
+          "path": "crewgooglegemini/main.py",
+          "start_line": 1,
+          "end_line": 13
+        },
+        {
+          "path": "README.md",
+          "start_line": 1,
+          "end_line": 62
+        }
+      ]
+    },
+    {
+      "id": "vader",
+      "kind": "identifier",
+      "search_text": "Where is SentimentIntensityAnalyzer used?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 82,
+          "end_line": 171
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 1,
+          "end_line": 17
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 68,
+          "end_line": 89
+        },
+        {
+          "path": "requirements.txt",
+          "start_line": 1,
+          "end_line": 7
+        },
+        {
+          "path": "README.md",
+          "start_line": 1,
+          "end_line": 62
+        },
+        {
+          "path": "streamlit_main.py",
+          "start_line": 1,
+          "end_line": 10
+        },
+        {
+          "path": "streamlit_main.py",
+          "start_line": 11,
+          "end_line": 29
+        }
+      ]
+    },
+    {
+      "id": "process-articles",
+      "kind": "identifier",
+      "search_text": "What does process_articles return?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 82,
+          "end_line": 171
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 20,
+          "end_line": 40
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 41,
+          "end_line": 67
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 1,
+          "end_line": 3
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 68,
+          "end_line": 89
+        }
+      ]
+    },
+    {
+      "id": "news-urls",
+      "kind": "identifier",
+      "search_text": "Which task writes news_urls.json?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 20,
+          "end_line": 40
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 41,
+          "end_line": 67
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 28,
+          "end_line": 39
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 68,
+          "end_line": 89
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 40,
+          "end_line": 50
+        }
+      ]
+    },
+    {
+      "id": "tool1",
+      "kind": "identifier",
+      "search_text": "What is tool1?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 82,
+          "end_line": 171
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 1,
+          "end_line": 17
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 40,
+          "end_line": 50
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 68,
+          "end_line": 89
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        }
+      ]
+    },
+    {
+      "id": "business-standard",
+      "kind": "identifier",
+      "search_text": "What does business-standard do to the score?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 82,
+          "end_line": 171
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 68,
+          "end_line": 89
+        },
+        {
+          "path": "README.md",
+          "start_line": 1,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 1,
+          "end_line": 17
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        }
+      ]
+    },
+    {
+      "id": "firecrawl-key",
+      "kind": "identifier",
+      "search_text": "Where is FIRECRAWL_API_KEY read?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 1,
+          "end_line": 17
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 1,
+          "end_line": 16
+        },
+        {
+          "path": "requirements.txt",
+          "start_line": 1,
+          "end_line": 7
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 40,
+          "end_line": 50
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 41,
+          "end_line": 67
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 1,
+          "end_line": 3
+        },
+        {
+          "path": "crewgooglegemini/main.py",
+          "start_line": 1,
+          "end_line": 13
+        }
+      ]
+    },
+    {
+      "id": "follow-sentiment",
+      "kind": "follow_up",
+      "search_text": "How is the credibility score calculated?\nAnd what about the sentiment?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 82,
+          "end_line": 171
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 68,
+          "end_line": 89
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 1,
+          "end_line": 17
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        },
+        {
+          "path": "README.md",
+          "start_line": 1,
+          "end_line": 62
+        },
+        {
+          "path": "requirements.txt",
+          "start_line": 1,
+          "end_line": 7
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        }
+      ]
+    },
+    {
+      "id": "follow-crawler-tool",
+      "kind": "follow_up",
+      "search_text": "Which agent crawls the news websites?\nWhich tool does it use?",
+      "scores": {
+        "first_relevant": 3,
+        "reciprocal_rank": 0.3333333333333333,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 40,
+          "end_line": 50
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 41,
+          "end_line": 67
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 28,
+          "end_line": 39
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        }
+      ]
+    },
+    {
+      "id": "follow-research-agent",
+      "kind": "follow_up",
+      "search_text": "What does the research task produce?\nWhich agent runs it?",
+      "scores": {
+        "first_relevant": 2,
+        "reciprocal_rank": 0.5,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 1,
+          "end_line": 19
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 20,
+          "end_line": 40
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 41,
+          "end_line": 67
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 28,
+          "end_line": 39
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 4,
+          "end_line": 15
+        },
+        {
+          "path": "crewgooglegemini/crew.py",
+          "start_line": 1,
+          "end_line": 3
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 68,
+          "end_line": 89
+        }
+      ]
+    },
+    {
+      "id": "follow-scrape-failure",
+      "kind": "follow_up",
+      "search_text": "How does the app scrape article pages?\nWhat happens when a page fails to load?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 18,
+          "end_line": 81
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 41,
+          "end_line": 67
+        },
+        {
+          "path": "README.md",
+          "start_line": 1,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 40,
+          "end_line": 50
+        },
+        {
+          "path": "crewgooglegemini/tasks.py",
+          "start_line": 20,
+          "end_line": 40
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 82,
+          "end_line": 171
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 1,
+          "end_line": 17
+        }
+      ]
+    },
+    {
+      "id": "follow-temperature",
+      "kind": "follow_up",
+      "search_text": "Where is the LLM configured?\nCan I change its temperature without editing code?",
+      "scores": {
+        "first_relevant": 1,
+        "reciprocal_rank": 1.0,
+        "recall_at_3": 1.0,
+        "recall_at_k": 1.0
+      },
+      "retrieved": [
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 1,
+          "end_line": 16
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 1,
+          "end_line": 17
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 51,
+          "end_line": 62
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 17,
+          "end_line": 27
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 40,
+          "end_line": 50
+        },
+        {
+          "path": "crewgooglegemini/tools.py",
+          "start_line": 82,
+          "end_line": 171
+        },
+        {
+          "path": "streamlit_main.py",
+          "start_line": 1,
+          "end_line": 10
+        },
+        {
+          "path": "crewgooglegemini/agents.py",
+          "start_line": 28,
+          "end_line": 39
+        }
+      ]
+    }
+  ]
+}

@@ -20,7 +20,7 @@ use crate::modules::chat::application::events::{
     on_installation_removed, on_installation_repo_removed, on_repo_access_revoked,
 };
 use crate::modules::chat::application::queries::{
-    get_conversation, get_prompt_intent, get_reply_context, list_conversations,
+    get_conversation, get_prompt_intent, get_reply_context, get_search_text, list_conversations,
 };
 use crate::modules::installations::{
     InstallationRemovedEvent, InstallationRepoRemovedEvent, RepoAccessRevokedEvent,
@@ -269,6 +269,30 @@ pub async fn handle_get_reply_context(
     ctx: &AppContext,
 ) -> Result<ReplyContextResponse, AppError> {
     get_reply_context::run(query, &ctx.db).await
+}
+
+// handle_get_search_text─────────────────────────────────────────────────────
+/// The text a question is searched by, given the questions asked before it in
+/// the same conversation, oldest first. It is what `handle_get_reply_context`
+/// searches by, asked for without a stored conversation, so a retrieval
+/// evaluation measures the rule chat uses rather than a copy of it.
+#[derive(Debug)]
+pub struct GetSearchTextQuery {
+    pub question: String,
+    pub earlier_questions: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct SearchTextResponse {
+    pub text: String,
+}
+
+#[tracing::instrument(skip(_ctx))]
+pub async fn handle_get_search_text(
+    query: GetSearchTextQuery,
+    _ctx: &AppContext,
+) -> Result<SearchTextResponse, AppError> {
+    Ok(get_search_text::run(query))
 }
 
 // handle_list_conversations──────────────────────────────────────────────────

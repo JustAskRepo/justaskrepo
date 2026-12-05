@@ -48,6 +48,11 @@ tree-sitter-typescript = "0.23.2"
 url = "2.5.8"
 uuid = { version = "1.24.0", features = ["v4", "v5", "serde"] }
 
+# Scores retrieval against eval/retrieval/*.json; its metric tests run with `cargo test`.
+[[example]]
+name = "retrieval_eval"
+test = true
+
 [lints.rust]
 unsafe_code = "forbid"
 
