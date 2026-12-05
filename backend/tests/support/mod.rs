@@ -6,7 +6,8 @@
 //
 // Not `#[sqlx::test]`: it takes its server from DATABASE_URL, and `.env` points
 // that at the hosted database. These tests read TEST_DATABASE_URL instead and
-// refuse anything that is not a local `*_test` database.
+// refuse anything that is not a local `*_test` database, or a local Valkey
+// database other than the server's.
 
 #![allow(dead_code)] // each test binary uses a different subset
 
@@ -36,7 +37,7 @@ pub const WEBHOOK_SECRET: &str = "integration-test-webhook-secret";
 
 const DEFAULT_DATABASE_URL: &str =
     "postgres://justaskrepo:justaskrepo@localhost:5433/justaskrepo_test";
-const DEFAULT_VALKEY_URL: &str = "redis://localhost:6379";
+const DEFAULT_VALKEY_URL: &str = "redis://localhost:6379/1";
 const DEFAULT_QDRANT_URL: &str = "http://localhost:6334";
 const DEFAULT_QDRANT_API_KEY: &str = "local-dev-key";
 
@@ -91,8 +92,10 @@ pub async fn start() -> Stack {
 
     let database_url = env_or("TEST_DATABASE_URL", DEFAULT_DATABASE_URL);
     ensure_test_database(&database_url).await;
+    let valkey_url = env_or("TEST_VALKEY_URL", DEFAULT_VALKEY_URL);
+    ensure_test_valkey(&valkey_url);
 
-    let config = config(database_url);
+    let config = config(database_url, valkey_url);
     let ctx = match AppContext::new(&config).await {
         Ok(ctx) => ctx,
         Err(error) => panic!("the local stack is not reachable: {error:#}"),
@@ -173,18 +176,39 @@ fn env_or(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_owned())
 }
 
+/// The URL in `variable`, if it names a server on this machine.
+fn local_url(variable: &str, raw: &str) -> Url {
+    let url = match Url::parse(raw) {
+        Ok(url) => url,
+        Err(error) => panic!("{variable} is not a URL: {error}"),
+    };
+    let host = url.host_str().unwrap_or_default();
+    if !matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1") {
+        panic!("{variable} must point at a local server, not {host:?}");
+    }
+    url
+}
+
+/// Valkey's databases are numbered, and the server keeps its sessions in 0 by
+/// user id. The test users' ids start at 1 too, so a test that revokes one's
+/// sessions there signs out the real user with the same id.
+fn ensure_test_valkey(valkey_url: &str) {
+    let url = local_url("TEST_VALKEY_URL", valkey_url);
+    let database = url.path().trim_start_matches('/');
+    if !matches!(database.parse::<u8>(), Ok(n) if n > 0) {
+        panic!(
+            "TEST_VALKEY_URL must name a database other than 0, as in redis://localhost:6379/1; \
+             the server keeps its sessions in 0"
+        );
+    }
+}
+
 /// Creates the test database on first use. Only a local server and a database
 /// whose name ends in `_test` are accepted, so a stray variable can never point
 /// these tests at real data.
 async fn ensure_test_database(database_url: &str) {
-    let url = match Url::parse(database_url) {
-        Ok(url) => url,
-        Err(error) => panic!("TEST_DATABASE_URL is not a URL: {error}"),
-    };
-    let host = url.host_str().unwrap_or_default();
-    if !matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1") {
-        panic!("TEST_DATABASE_URL must point at a local server, not {host:?}");
-    }
+    let url = local_url("TEST_DATABASE_URL", database_url);
+    let host = url.host_str().unwrap_or_default().to_owned();
     let name = url.path().trim_start_matches('/').to_owned();
     if !name.ends_with("_test") || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         panic!("TEST_DATABASE_URL must name a database ending in _test, not {name:?}");
@@ -228,7 +252,7 @@ async fn ensure_test_database(database_url: &str) {
     admin.close().await;
 }
 
-fn config(database_url: String) -> AppConfig {
+fn config(database_url: String, valkey_url: String) -> AppConfig {
     let public_url = "http://localhost:3001".to_owned();
     AppConfig {
         server: ServerConfig {
@@ -244,7 +268,7 @@ fn config(database_url: String) -> AppConfig {
             acquire_timeout: Duration::from_secs(10),
         },
         valkey: ValkeyConfig {
-            url: SecretString::from(env_or("TEST_VALKEY_URL", DEFAULT_VALKEY_URL)),
+            url: SecretString::from(valkey_url),
             pool_size: 4,
         },
         qdrant: QdrantConfig {
