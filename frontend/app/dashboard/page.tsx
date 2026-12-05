@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import AmbientBackground from "@/components/ambient-background";
 import AppNav from "@/components/app-nav";
@@ -11,7 +11,7 @@ import WorkspaceStatus from "@/features/agent/WorkspaceStatus";
 import { useAgent } from "@/features/agent/useAgent";
 import { useRepos } from "@/features/repos/useRepos";
 import AccountOrb from "@/features/session/AccountOrb";
-import { CONVERSATION_PARAM } from "@/features/agent/url";
+import { CONVERSATION_PARAM, QUESTION_PARAM, withoutQuestion } from "@/features/agent/url";
 
 /**
  * The app is one conversation. Everything the old dashboard did by clicking —
@@ -31,7 +31,14 @@ export default function DashboardPage() {
 function Dashboard() {
   const { repos, error, refresh, reload, progress } = useRepos();
   // Read once: the agent keeps the URL in step from here on.
-  const restoreConversationId = useSearchParams().get(CONVERSATION_PARAM);
+  const params = useSearchParams();
+  const restoreConversationId = params.get(CONVERSATION_PARAM);
+  const draft = params.get(QUESTION_PARAM) ?? "";
+
+  // The question is in the box now; a reload should not put it back.
+  useEffect(() => {
+    if (draft) window.history.replaceState(window.history.state, "", withoutQuestion(window.location.href));
+  }, [draft]);
   const { turns, submit, decide, openConversation, contextRepoId, setContextRepoId } = useAgent({
     repos,
     reposError: error,
@@ -64,6 +71,7 @@ function Dashboard() {
           contextRepoId={contextRepoId}
           onContextChange={setContextRepoId}
           onSubmit={submit}
+          draft={draft}
         />
       </div>
     </div>

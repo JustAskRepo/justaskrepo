@@ -24,13 +24,16 @@ export default function PromptBar({
   contextRepoId,
   onContextChange,
   onSubmit,
+  draft = "",
 }: {
   repos: RepoSummary[];
   contextRepoId: string | null;
   onContextChange: (repoId: string | null) => void;
   onSubmit: (prompt: string) => void;
+  /** What the box starts with: a question a link carried in, left for the visitor to send. */
+  draft?: string;
 }) {
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(draft);
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);

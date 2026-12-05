@@ -2,6 +2,7 @@ import GitHubButton from "@/components/github-button";
 import AskTerminal from "@/components/ask-terminal";
 import Reveal from "@/components/reveal";
 import Logo from "@/components/logo";
+import { askHref } from "@/features/agent/url";
 
 /* ------------------------------------------------------------------ */
 /*  Small inline icons                                                 */
@@ -87,10 +88,9 @@ const STEPS = [
 const SAMPLE_QUERIES = [
   "How does login work?",
   "Where do we call Stripe?",
-  "What changed in the API last week?",
-  "Explain this module to me",
-  "Find all the TODOs",
+  "Explain the indexing module to me",
   "Which tests cover checkout?",
+  "Where is the config loaded?",
 ];
 
 /* ------------------------------------------------------------------ */
@@ -166,7 +166,7 @@ export default function Home() {
             className="rise mt-5 text-xs text-faint"
             style={{ animationDelay: "300ms" }}
           >
-            Free to connect your first repo · No credit card
+            Sees only the repositories you install it on
           </p>
 
           {/* animated terminal */}
@@ -183,12 +183,13 @@ export default function Home() {
             style={{ animationDelay: "460ms" }}
           >
             {SAMPLE_QUERIES.map((q) => (
-              <span
+              <a
                 key={q}
-                className="rounded-full border border-white/8 bg-white/[0.03] px-3.5 py-1.5 font-mono text-xs text-muted transition-colors hover:border-accent/40 hover:text-ink"
+                href={askHref(q)}
+                className="rounded-full border border-white/8 bg-white/[0.03] px-3.5 py-1.5 font-mono text-xs text-muted transition-colors hover:border-accent/40 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-2"
               >
                 {q}
-              </span>
+              </a>
             ))}
           </div>
         </section>

@@ -8,3 +8,18 @@ export function withConversation(href: string, conversationId: string | null): s
   else url.searchParams.delete(CONVERSATION_PARAM);
   return `${url.pathname}${url.search}${url.hash}`;
 }
+
+/** The query parameter that carries a question into the prompt box, from a link. */
+export const QUESTION_PARAM = "q";
+
+/** A link that opens the app with `question` waiting in the prompt box, unsent. */
+export function askHref(question: string): string {
+  return `/dashboard/?${new URLSearchParams({ [QUESTION_PARAM]: question })}`;
+}
+
+/** `href` without the question, once it has been put in the box. */
+export function withoutQuestion(href: string): string {
+  const url = new URL(href);
+  url.searchParams.delete(QUESTION_PARAM);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
