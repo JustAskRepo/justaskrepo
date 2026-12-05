@@ -153,8 +153,8 @@ describe("toTurns", () => {
   it.each<[ChatMessage["status"], AnswerBlock["state"]]>([
     ["complete", "done"],
     ["failed", "failed"],
-    ["pending", "streaming"],
-    ["streaming", "streaming"],
+    ["pending", "waiting"],
+    ["streaming", "waiting"],
   ])("shows a %s answer as %s", (status, state) => {
     const [turn] = toTurns(conversation([message({ status })]));
     expect(answerOf(turn)).toMatchObject({ type: "answer", state });
@@ -165,9 +165,11 @@ describe("toTurns", () => {
     expect(answerOf(turn)).toMatchObject({ error: "Cut off" });
   });
 
-  it("says an unfinished answer is still being written", () => {
-    const [turn] = toTurns(conversation([message({ status: "pending", content: "" })]));
-    expect(answerOf(turn)).toMatchObject({ error: expect.stringContaining("Still being written") });
+  it("marks an unfinished answer as still being written, with the reply to follow", () => {
+    const [turn] = toTurns(conversation([message({ id: "r1", status: "pending", content: "" })]));
+    expect(answerOf(turn)).toMatchObject({ note: expect.stringContaining("Still being written"), replyId: "r1" });
+    const [settled] = toTurns(conversation([message({ status: "complete" })]));
+    expect(answerOf(settled)).toMatchObject({ note: undefined });
   });
 
   it("tags questions with the repository only when there is exactly one", () => {

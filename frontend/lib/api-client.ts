@@ -167,6 +167,11 @@ export function getConversation(id: string, signal?: AbortSignal): Promise<Conve
   return request<ConversationDetail>(`/chat/conversations/${encodeURIComponent(id)}`, { signal });
 }
 
+/** GET /api/chat/messages/:id/stream — where an answer is read from; `SentMessage.stream_url` for a new one. */
+export function replyStreamUrl(replyId: string): string {
+  return `${API_BASE}/chat/messages/${encodeURIComponent(replyId)}/stream`;
+}
+
 /** DELETE /api/chat/conversations/:id — answers `204`. */
 export function deleteConversation(id: string): Promise<void> {
   return requestNoContent(`/chat/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });

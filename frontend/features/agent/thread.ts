@@ -57,7 +57,7 @@ export function reducer(turns: Turn[], action: Action): Turn[] {
 
 type AnswerBlock = Extract<Block, { type: "answer" }>;
 
-const ELSEWHERE = "Still being written. It will appear here when it's done.";
+export const ELSEWHERE = "Still being written. It will appear here when it's done.";
 
 /** Folds one update into the answer it belongs to. */
 export function applyFrame(answer: AnswerBlock, update: ReplyUpdate): AnswerBlock {
@@ -86,27 +86,30 @@ export function applyFrame(answer: AnswerBlock, update: ReplyUpdate): AnswerBloc
   }
 }
 
-/** A stored conversation as thread turns, so it reads like it was just asked. */
+/**
+ * A stored conversation as thread turns, so it reads like it was just asked.
+ * An unfinished answer waits with a note; the caller follows it to the end.
+ */
 export function toTurns(conversation: ConversationDetail): Turn[] {
   const single = conversation.repositories.length === 1 ? conversation.repositories[0].repository_id : null;
-  return conversation.messages.map((m): Turn =>
-    m.role === "user"
-      ? { id: nextId(), role: "user", text: m.content, repoId: single }
-      : {
-          id: nextId(),
-          role: "agent",
-          busy: false,
-          blocks: [
-            {
-              type: "answer",
-              text: m.content,
-              citations: m.citations,
-              state: m.status === "complete" ? "done" : m.status === "failed" ? "failed" : "streaming",
-              error:
-                m.error ??
-                (m.status === "pending" || m.status === "streaming" ? "Still being written. Open it again in a moment." : undefined),
-            },
-          ],
+  return conversation.messages.map((m): Turn => {
+    if (m.role === "user") return { id: nextId(), role: "user", text: m.content, repoId: single };
+    const settled = m.status === "complete" || m.status === "failed";
+    return {
+      id: nextId(),
+      role: "agent",
+      busy: false,
+      blocks: [
+        {
+          type: "answer",
+          text: m.content,
+          citations: m.citations,
+          state: m.status === "complete" ? "done" : m.status === "failed" ? "failed" : "waiting",
+          error: m.error ?? undefined,
+          note: settled ? undefined : ELSEWHERE,
+          replyId: m.id,
         },
-  );
+      ],
+    };
+  });
 }

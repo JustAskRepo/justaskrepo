@@ -6,11 +6,12 @@ import {
   deleteConversation,
   getConversation,
   listConversations,
+  replyStreamUrl,
   resolveIntent,
   sendChatMessage,
   startIndexing,
 } from "@/lib/api-client";
-import { followReply, isFinal } from "@/features/chat/stream";
+import { followReply, isFinal, type FollowedReply } from "@/features/chat/stream";
 import { describeError } from "@/lib/errors";
 import { fromWire, matchesFilter, parseIntent } from "@/features/agent/intents";
 import { nextId, reducer, toTurns } from "@/features/agent/thread";
@@ -55,6 +56,18 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
 
   useEffect(() => closeStreams, [closeStreams]);
 
+  /** Follows an answer into turn `id` until it settles. */
+  const follow = useCallback((id: string, reply: FollowedReply) => {
+    const close = followReply(reply, (update) => {
+      dispatch({ type: "frame", id, frame: update });
+      if (update.type === "error" && update.code === "unauthorized") {
+        dispatch({ type: "append", id, blocks: [{ type: "connect", target: "signin" }] });
+      }
+      if (isFinal(update)) streams.current.delete(close);
+    });
+    streams.current.add(close);
+  }, []);
+
   /** Sends the question, then streams the answer into turn `id`. */
   const ask = useCallback(
     async (id: string, intent: Extract<Intent, { kind: "ask" }>, all: RepoSummary[]): Promise<Block[] | null> => {
@@ -87,20 +100,12 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
       dispatch({
         type: "settle",
         id,
-        blocks: [{ type: "answer", text: "", citations: [], state: "waiting" }],
+        blocks: [{ type: "answer", text: "", citations: [], state: "waiting", replyId: sent.reply_id }],
       });
-      const reply = { url: sent.stream_url, conversationId: sent.conversation_id, replyId: sent.reply_id };
-      const close = followReply(reply, (update) => {
-        dispatch({ type: "frame", id, frame: update });
-        if (update.type === "error" && update.code === "unauthorized") {
-          dispatch({ type: "append", id, blocks: [{ type: "connect", target: "signin" }] });
-        }
-        if (isFinal(update)) streams.current.delete(close);
-      });
-      streams.current.add(close);
+      follow(id, { url: sent.stream_url, conversationId: sent.conversation_id, replyId: sent.reply_id });
       return null;
     },
-    [],
+    [follow],
   );
 
   const openConversation = useCallback(async (conversationId: string) => {
@@ -110,17 +115,24 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
       conversation.current = { id: detail.id, repoIds };
       setContextRepoId(repoIds.length === 1 ? repoIds[0] : null);
       closeStreams();
+      const turns = toTurns(detail);
       dispatch({
         type: "replace",
         turns: [
           { id: nextId(), role: "agent", busy: false, blocks: [text(`Back in “${detail.title}”. Ask a follow-up, or say “new chat” to start over.`)] },
-          ...toTurns(detail),
+          ...turns,
         ],
       });
+      for (const turn of turns) {
+        const answer = turn.role === "agent" ? turn.blocks[0] : undefined;
+        if (answer?.type === "answer" && answer.state === "waiting" && answer.replyId) {
+          follow(turn.id, { url: replyStreamUrl(answer.replyId), conversationId: detail.id, replyId: answer.replyId });
+        }
+      }
     } catch (err) {
       dispatch({ type: "push", turn: { id: nextId(), role: "agent", busy: false, blocks: [{ type: "error", error: describeError(err) }] } });
     }
-  }, [closeStreams]);
+  }, [closeStreams, follow]);
 
   const respond = useCallback(
     async (id: string, intent: Intent, all: RepoSummary[]): Promise<Block[]> => {
