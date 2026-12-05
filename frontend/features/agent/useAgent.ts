@@ -12,8 +12,8 @@ import {
   startIndexing,
 } from "@/lib/api-client";
 import { followReply, isFinal, type FollowedReply } from "@/features/chat/stream";
-import { describeError } from "@/lib/errors";
 import { fromWire, matchesFilter, parseIntent } from "@/features/agent/intents";
+import { failure, indexReport, plural, text } from "@/features/agent/replies";
 import { nextId, reducer, toTurns } from "@/features/agent/thread";
 import type { Block, Intent } from "@/features/agent/types";
 import type { RepoSummary } from "@/types/api";
@@ -25,10 +25,6 @@ const HELP =
 
 /** How long the backend router gets before the local parser answers instead. */
 const ROUTER_DEADLINE_MS = 3500;
-
-const text = (t: string): Block => ({ type: "text", text: t });
-const plural = (n: number, word: string) =>
-  `${n} ${n === 1 ? word : word.endsWith("y") ? `${word.slice(0, -1)}ies` : `${word}s`}`;
 
 export interface AgentDeps {
   repos: RepoSummary[] | null;
@@ -130,7 +126,7 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
         }
       }
     } catch (err) {
-      dispatch({ type: "push", turn: { id: nextId(), role: "agent", busy: false, blocks: [{ type: "error", error: describeError(err) }] } });
+      dispatch({ type: "push", turn: { id: nextId(), role: "agent", busy: false, blocks: failure(err) } });
     }
   }, [closeStreams, follow]);
 
@@ -233,21 +229,7 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
           }
           const results = await Promise.allSettled(targets.map((r) => startIndexing(r.repository_id)));
           void refresh();
-          const queued = targets.filter((_, i) => results[i].status === "fulfilled").map((r) => r.repository_id);
-          const failure = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
-          const blocks: Block[] = [];
-          if (queued.length > 0) {
-            blocks.push(text(`Queued ${plural(queued.length, "repository")}.`), { type: "progress", repoIds: queued });
-          }
-          if (failure) {
-            const notLive = failure.reason instanceof ApiError && failure.reason.status === 404;
-            blocks.push(
-              notLive
-                ? text("Indexing isn't live on the server yet, so nothing was queued.")
-                : { type: "error", error: describeError(failure.reason) },
-            );
-          }
-          return blocks;
+          return indexReport(targets, results);
         }
       }
     },
@@ -262,17 +244,12 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
       const { repos, reposError } = latest.current;
       let blocks: Block[] | null;
       if (!repos) {
-        blocks =
-          reposError && describeError(reposError).kind === "auth"
-            ? [text("You're signed out."), { type: "connect", target: "signin" }]
-            : reposError
-              ? [{ type: "error", error: describeError(reposError) }]
-              : [text("Still loading your repositories. Try again in a moment.")];
+        blocks = reposError ? failure(reposError) : [text("Still loading your repositories. Try again in a moment.")];
       } else {
         try {
           blocks = intent.kind === "ask" ? await ask(id, intent, repos) : await respond(id, intent, repos);
         } catch (err) {
-          blocks = [{ type: "error", error: describeError(err) }];
+          blocks = failure(err);
         }
       }
       if (blocks) dispatch({ type: "settle", id, blocks });
@@ -306,7 +283,7 @@ export function useAgent({ repos, reposError, refresh }: AgentDeps) {
           if (focus) setContextRepoId(focus);
           await run(intent, id);
         } catch (err) {
-          dispatch({ type: "settle", id, blocks: [{ type: "error", error: describeError(err) }] });
+          dispatch({ type: "settle", id, blocks: failure(err) });
         }
       })();
     },

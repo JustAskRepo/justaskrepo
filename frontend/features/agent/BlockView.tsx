@@ -71,6 +71,10 @@ export default function BlockView({
         <div role="alert" className="rounded-xl border border-danger/25 bg-danger/[0.06] px-4 py-3">
           <p className="text-sm font-medium text-danger">{block.error.title}</p>
           <p className="mt-1 text-sm text-muted">{block.error.body}</p>
+          <details className="mt-2 text-xs text-faint">
+            <summary className="cursor-pointer select-none hover:text-muted">Technical details</summary>
+            <code className="mt-1 block break-all font-mono">{block.error.detail}</code>
+          </details>
         </div>
       );
 

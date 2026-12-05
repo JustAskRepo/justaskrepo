@@ -24,23 +24,50 @@ import type {
 const API_BASE = "/api";
 
 /**
- * A non-2xx response from Axum. Carries the status so callers can tell an
- * expired session (401) from a backend that is down or not yet serving the
- * route — the dashboard renders a different screen for each.
+ * A non-2xx response from Axum: the status, and the `{ code, message }` body
+ * every Axum error carries (`code` is stable, `message` is for people), plus
+ * `Retry-After` on a 429.
  */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly path: string,
+    readonly body: { code: string; message: string } | null = null,
+    readonly retryAfterSecs: number | null = null,
   ) {
-    super(`API ${path} failed: ${status}`);
+    super(`API ${path} failed: ${status}${body ? ` (${body.code}: ${body.message})` : ""}`);
     this.name = "ApiError";
   }
 
-  /** No/expired session cookie — the visitor needs to sign in again. */
+  /**
+   * No session, or an expired one: the visitor needs to sign in again. Not a
+   * 403, which is the Origin check refusing a write while the session is fine.
+   */
   get isUnauthorized(): boolean {
-    return this.status === 401 || this.status === 403;
+    return this.status === 401;
   }
+}
+
+/** The `ApiError` for a non-2xx response, with the server's body when it sent one. */
+export async function apiError(res: Response, path: string): Promise<ApiError> {
+  let body: { code: string; message: string } | null = null;
+  try {
+    const parsed: unknown = await res.json();
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "code" in parsed &&
+      "message" in parsed &&
+      typeof parsed.code === "string" &&
+      typeof parsed.message === "string"
+    ) {
+      body = { code: parsed.code, message: parsed.message };
+    }
+  } catch {
+    // Not JSON: a proxy's error page, or no body at all.
+  }
+  const retryAfter = Number(res.headers.get("Retry-After"));
+  return new ApiError(res.status, path, body, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null);
 }
 
 /**
@@ -73,7 +100,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new NetworkError(path, { cause });
   }
   if (!res.ok) {
-    throw new ApiError(res.status, path);
+    throw await apiError(res, path);
   }
   return res.json() as Promise<T>;
 }
@@ -217,7 +244,7 @@ async function requestNoContent(path: string, init?: RequestInit): Promise<void>
     throw new NetworkError(path, { cause });
   }
   if (!res.ok) {
-    throw new ApiError(res.status, path);
+    throw await apiError(res, path);
   }
 }
 
@@ -236,10 +263,9 @@ async function requestNoContent(path: string, init?: RequestInit): Promise<void>
  * as an error would fail the sign-out that needed no work, which is the one the
  * user is least able to act on.
  *
- * `403` is deliberately *not* folded in, and `isUnauthorized` is deliberately
- * not used: it covers 401 and 403 alike, and a 403 here is the Origin check
- * rejecting the request as forged. Nothing was revoked, the session is still
- * live, and reporting success would be a lie.
+ * `403` is deliberately *not* folded in: it is the Origin check rejecting the
+ * request as forged. Nothing was revoked, the session is still live, and
+ * reporting success would be a lie.
  */
 export async function logout(): Promise<void> {
   try {

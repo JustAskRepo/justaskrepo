@@ -1,5 +1,5 @@
 import { createSseParser } from "@/features/chat/sse";
-import { ApiError, getConversation } from "@/lib/api-client";
+import { ApiError, apiError, getConversation } from "@/lib/api-client";
 import { backoffDelay } from "@/lib/backoff";
 import { describeError } from "@/lib/errors";
 import type { ChatCitation, ChatFrame, ConversationDetail } from "@/types/api";
@@ -86,11 +86,11 @@ export function followReply(
     for (;;) {
       const opened = await openOnce(reply.url, stop.signal, timing.idleMs, emit);
       if (finished) return;
-      if (opened.kind === "refused" && opened.status !== 409) {
-        if (opened.status === 401) return emit(SIGNED_OUT);
-        if (opened.status === 404) return emit(GONE);
-        const error = describeError(new ApiError(opened.status, reply.url));
-        return emit({ type: "error", code: `http_${opened.status}`, message: error.body });
+      if (opened.kind === "refused" && opened.error.status !== 409) {
+        const { status } = opened.error;
+        if (status === 401) return emit(SIGNED_OUT);
+        if (status === 404) return emit(GONE);
+        return emit({ type: "error", code: `http_${status}`, message: describeError(opened.error).body });
       }
       emit({ type: "elsewhere" });
       const settled = await readBack(reply, stop.signal, timing);
@@ -107,7 +107,7 @@ export function followReply(
   };
 }
 
-type Opened = { kind: "ended" } | { kind: "refused"; status: number } | { kind: "dropped" };
+type Opened = { kind: "ended" } | { kind: "refused"; error: ApiError } | { kind: "dropped" };
 
 /** One stream request. Frames go to `emit`; the result says how it stopped. */
 async function openOnce(
@@ -133,7 +133,7 @@ async function openOnce(
       headers: { Accept: "text/event-stream" },
       signal: attempt.signal,
     });
-    if (!res.ok) return { kind: "refused", status: res.status };
+    if (!res.ok) return { kind: "refused", error: await apiError(res, url) };
     if (!res.body) return { kind: "dropped" };
 
     let ended = false;
