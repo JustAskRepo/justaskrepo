@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { branchFor, branchIn, fromWire, mentionedRepos, parseIntent } from "@/features/agent/intents";
+import { branchFor, branchIn, confirmReply, fromWire, mentionedRepos, parseIntent } from "@/features/agent/intents";
 import type { Intent } from "@/features/agent/types";
 import type { IndexStatus, RepoSummary, WireIntent } from "@/types/api";
 
@@ -133,5 +133,24 @@ describe("branchFor", () => {
     expect(branchFor(api, null)).toBeUndefined();
     expect(branchFor(api, "default")).toBe("main");
     expect(branchFor(api, "dev")).toBe("dev");
+  });
+});
+
+describe("confirmReply", () => {
+  it.each<[string, "yes" | "no" | null]>([
+    ["yes", "yes"],
+    ["Yes!", "yes"],
+    ["ok.", "yes"],
+    ["go ahead", "yes"],
+    ["re-index it", "yes"],
+    ["no", "no"],
+    ["Nope", "no"],
+    ["never mind", "no"],
+    ["cancel", "no"],
+    ["yes, but only @api", null],
+    ["no idea how auth works", null],
+    ["index @web", null],
+  ])("%s", (reply, answer) => {
+    expect(confirmReply(reply)).toBe(answer);
   });
 });

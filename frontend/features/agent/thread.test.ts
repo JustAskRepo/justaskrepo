@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyFrame, reducer, toTurns } from "@/features/agent/thread";
+import { applyFrame, pendingConfirm, reducer, toTurns } from "@/features/agent/thread";
 import type { Block, Turn } from "@/features/agent/types";
 import type { ChatCitation, ChatMessage, ConversationDetail } from "@/types/api";
 
@@ -187,5 +187,27 @@ describe("toTurns", () => {
     const question = message({ role: "user", content: "why?" });
     expect(toTurns(conversation([question]))[0]).toMatchObject({ role: "user", text: "why?", repoId: "1" });
     expect(toTurns(conversation([question], ["1", "2"]))[0]).toMatchObject({ repoId: null });
+  });
+});
+
+describe("pendingConfirm", () => {
+  const then = { kind: "refresh" } as const;
+  const confirm = (state: "pending" | "accepted" | "declined"): Block => ({
+    type: "confirm",
+    prompt: "Sure?",
+    action: "Go",
+    then,
+    state,
+  });
+
+  it("finds a question still open in the latest agent turn", () => {
+    const turns = [user("u"), agent("a", [{ type: "text", text: "hm" }, confirm("pending")], false)];
+    expect(pendingConfirm(turns)).toEqual({ turnId: "a", index: 1, then });
+  });
+
+  it("ignores answered questions and ones something newer was said after", () => {
+    expect(pendingConfirm([agent("a", [confirm("declined")], false)])).toBeNull();
+    expect(pendingConfirm([agent("a", [confirm("pending")], false), user("u"), agent("b", [], true)])).toBeNull();
+    expect(pendingConfirm([])).toBeNull();
   });
 });

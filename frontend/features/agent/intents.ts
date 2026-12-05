@@ -120,6 +120,20 @@ export function matchesFilter(repo: RepoSummary, filter: RepoFilter): boolean {
   return repo.current_index_status === filter;
 }
 
+/**
+ * A typed answer to a pending confirmation, or `null` for anything else, which
+ * is then routed like any prompt. Anchored to the whole message, so "yes, but
+ * only @api" is a new request rather than a yes.
+ */
+export function confirmReply(text: string): "yes" | "no" | null {
+  const t = text.toLowerCase().trim().replace(/[.!\s]+$/, "");
+  if (/^(y|yes|yeah|yep|yup|sure|ok|okay|go|go ahead|do it|confirm|please do|yes please|(re-?)?index( it| them)?|delete( it)?)$/.test(t)) {
+    return "yes";
+  }
+  if (/^(n|no|nope|nah|cancel|stop|don'?t|no thanks|never ?mind|skip( it)?|leave it)$/.test(t)) return "no";
+  return null;
+}
+
 export function parseIntent(
   text: string,
   repos: readonly RepoSummary[],

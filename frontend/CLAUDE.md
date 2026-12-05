@@ -71,6 +71,6 @@ for any of them, you've drifted from the plan — the answer lives in Axum, not 
 7. **The UI is conversational.** Actions are asked for in the prompt bar and answered inline as
    reply blocks (`features/agent/types.ts`), not reached through pages and buttons. A button belongs
    in a reply only where a prompt can't act — a navigation to GitHub — or to confirm something
-   costly. Prompts are routed by the backend (`POST /api/chat/intents`, ADR-012) and the
+   costly; a typed "yes" or "no" answers that confirmation too, while it is the latest reply. Prompts are routed by the backend (`POST /api/chat/intents`, ADR-012) and the
    result is acted on here. `features/agent/intents.ts` is the fallback when routing is slow
    or down, and it alone answers "help". The `Intent`/`Block` types are the seam.

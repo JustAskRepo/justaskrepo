@@ -1,5 +1,5 @@
 import type { ReplyUpdate } from "@/features/chat/stream";
-import type { Block, Turn } from "@/features/agent/types";
+import type { Block, Intent, Turn } from "@/features/agent/types";
 import type { ConversationDetail } from "@/types/api";
 
 /**
@@ -68,6 +68,19 @@ export function reducer(turns: Turn[], action: Action): Turn[] {
           : t,
       );
   }
+}
+
+/**
+ * The confirmation a typed "yes" or "no" answers: one still pending in the
+ * latest agent turn. Once anything newer has been said, an old question is
+ * answered only by its buttons.
+ */
+export function pendingConfirm(turns: readonly Turn[]): { turnId: string; index: number; then: Intent } | null {
+  const last = turns.findLast((t) => t.role === "agent");
+  if (!last || last.role !== "agent") return null;
+  const index = last.blocks.findLastIndex((b) => b.type === "confirm" && b.state === "pending");
+  const block = last.blocks[index];
+  return block?.type === "confirm" ? { turnId: last.id, index, then: block.then } : null;
 }
 
 type AnswerBlock = Extract<Block, { type: "answer" }>;

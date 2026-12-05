@@ -14,9 +14,9 @@ import {
   startIndexing,
 } from "@/lib/api-client";
 import { followReply, isFinal, type FollowedReply } from "@/features/chat/stream";
-import { branchFor, fromWire, matchesFilter, parseIntent } from "@/features/agent/intents";
+import { branchFor, confirmReply, fromWire, matchesFilter, parseIntent } from "@/features/agent/intents";
 import { SIGNED_OUT, autoReindexReport, failure, indexReport, plural, text } from "@/features/agent/replies";
-import { nextId, reducer, toTurns } from "@/features/agent/thread";
+import { nextId, pendingConfirm, reducer, toTurns } from "@/features/agent/thread";
 import type { Block, Intent } from "@/features/agent/types";
 import type { RepoSummary } from "@/types/api";
 
@@ -45,10 +45,10 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
   const conversation = useRef<{ id: string; repoIds: string[] } | null>(null);
   // Prompts can be sent before the repo list arrives; the reply acts on
   // whatever has arrived by the time it is ready, not on what the closure saw.
-  const latest = useRef({ repos, reposError });
+  const latest = useRef({ repos, reposError, turns });
   useEffect(() => {
-    latest.current = { repos, reposError };
-  }, [repos, reposError]);
+    latest.current = { repos, reposError, turns };
+  }, [repos, reposError, turns]);
   const streams = useRef(new Set<() => void>());
   /** Stops following every answer; for when their turns leave the thread. */
   const closeStreams = useCallback(() => {
@@ -314,11 +314,31 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
     [respond, ask],
   );
 
+  const decide = useCallback(
+    (turnId: string, index: number, then: Intent, accept: boolean) => {
+      dispatch({ type: "decide", id: turnId, index, state: accept ? "accepted" : "declined" });
+      if (accept) void run(then);
+    },
+    [run],
+  );
+
   const submit = useCallback(
     (raw: string) => {
       const prompt = raw.trim();
       if (!prompt) return;
       dispatch({ type: "push", turn: { id: nextId(), role: "user", text: prompt, repoId: contextRepoId } });
+
+      // "yes" or "no" while the last reply is asking answers that question.
+      const pending = pendingConfirm(latest.current.turns);
+      const reply = pending && confirmReply(prompt);
+      if (pending && reply) {
+        decide(pending.turnId, pending.index, pending.then, reply === "yes");
+        if (reply === "no") {
+          dispatch({ type: "push", turn: { id: nextId(), role: "agent", blocks: [text("Okay, I've left it as it was.")], busy: false } });
+        }
+        return;
+      }
+
       const id = nextId();
       dispatch({ type: "push", turn: { id, role: "agent", blocks: [], busy: true } });
 
@@ -344,15 +364,7 @@ export function useAgent({ repos, reposError, refresh, reload }: AgentDeps) {
         }
       })();
     },
-    [contextRepoId, run],
-  );
-
-  const decide = useCallback(
-    (turnId: string, index: number, then: Intent, accept: boolean) => {
-      dispatch({ type: "decide", id: turnId, index, state: accept ? "accepted" : "declined" });
-      if (accept) void run(then);
-    },
-    [run],
+    [contextRepoId, run, decide],
   );
 
   return { turns, submit, decide, openConversation, contextRepoId, setContextRepoId };
