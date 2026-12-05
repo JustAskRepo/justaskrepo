@@ -55,7 +55,7 @@ Every module has the same four layers — `api.rs`, `domain/`, `application/`, `
 
 - **Repo Chat** — ask questions about any connected repository in natural language
 - **Semantic Search** — hybrid BM25 + vector search over code chunks
-- **AST-aware Chunking** — Tree-sitter parses code into meaningful chunks, not arbitrary lines
+- **AST-aware Chunking** — Tree-sitter parses Rust, Python, TypeScript, JavaScript, Go, Java, C, C++ and Ruby into meaningful chunks; other text files are split by lines
 - **GitHub App Integration** — fine-grained repo access via GitHub App installation
 - **Multi-repo Support** — connect and query multiple repositories
 

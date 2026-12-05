@@ -50,6 +50,11 @@ pub(crate) enum Language {
     TypeScript,
     Tsx,
     JavaScript,
+    Go,
+    Java,
+    C,
+    Cpp,
+    Ruby,
 }
 
 impl Language {
@@ -60,6 +65,11 @@ impl Language {
             Self::TypeScript => "typescript",
             Self::Tsx => "tsx",
             Self::JavaScript => "javascript",
+            Self::Go => "go",
+            Self::Java => "java",
+            Self::C => "c",
+            Self::Cpp => "cpp",
+            Self::Ruby => "ruby",
         }
     }
 }
@@ -81,18 +91,10 @@ impl FileKind {
 }
 
 const TEXT_EXTENSIONS: &[&str] = &[
-    "go",
-    "java",
     "kt",
     "kts",
     "scala",
-    "c",
-    "h",
-    "cc",
-    "cpp",
-    "hpp",
     "cs",
-    "rb",
     "php",
     "swift",
     "m",
@@ -158,6 +160,13 @@ pub(crate) fn classify(path: &Path) -> Option<FileKind> {
         Some("ts" | "mts" | "cts") => FileKind::Code(Language::TypeScript),
         Some("tsx") => FileKind::Code(Language::Tsx),
         Some("js" | "jsx") => FileKind::Code(Language::JavaScript),
+        Some("go") => FileKind::Code(Language::Go),
+        Some("java") => FileKind::Code(Language::Java),
+        // A `.h` is C far more often than not, and the C++ grammar would
+        // misread C that uses C++ keywords as names.
+        Some("c" | "h") => FileKind::Code(Language::C),
+        Some("cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx") => FileKind::Code(Language::Cpp),
+        Some("rb") => FileKind::Code(Language::Ruby),
         Some(ext) if TEXT_EXTENSIONS.contains(&ext) => FileKind::Text,
         None if matches!(name.as_ref(), "Dockerfile" | "Makefile" | "README") => FileKind::Text,
         _ => return None,
@@ -300,6 +309,14 @@ mod tests {
             Some(FileKind::Code(Language::Rust))
         );
         assert_eq!(classify(Path::new("docs/intro.md")), Some(FileKind::Text));
+        assert_eq!(
+            classify(Path::new("include/list.h")),
+            Some(FileKind::Code(Language::C))
+        );
+        assert_eq!(
+            classify(Path::new("src/engine.HPP")),
+            Some(FileKind::Code(Language::Cpp))
+        );
     }
 
     #[test]

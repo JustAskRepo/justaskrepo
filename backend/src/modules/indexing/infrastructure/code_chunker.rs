@@ -48,6 +48,11 @@ fn syntax_spans(text: &str, language: Language) -> Option<Vec<Span>> {
         Language::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
         Language::Tsx => tree_sitter_typescript::LANGUAGE_TSX,
         Language::JavaScript => tree_sitter_javascript::LANGUAGE,
+        Language::Go => tree_sitter_go::LANGUAGE,
+        Language::Java => tree_sitter_java::LANGUAGE,
+        Language::C => tree_sitter_c::LANGUAGE,
+        Language::Cpp => tree_sitter_cpp::LANGUAGE,
+        Language::Ruby => tree_sitter_ruby::LANGUAGE,
     };
 
     let mut parser = Parser::new();
@@ -99,6 +104,45 @@ mod tests {
         assert!(chunks[0].text.contains("fn first") && !chunks[0].text.contains("fn second"));
         assert!(chunks[1].text.contains("fn second"));
         assert_eq!(chunks[0].start_line, 1);
+    }
+
+    /// Two definitions, each big enough to be a chunk of its own, come out as
+    /// two chunks split between them: the grammar loaded and found both.
+    fn splits_between(path: &str, language: Language, first: &str, second: &str) {
+        let body = |name: &str| {
+            let filler = (0..12)
+                .map(|n| format!("// step {n} of {name} does one small thing"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            match language {
+                Language::Ruby => format!("def {name}\n{}\nend\n", filler.replace("//", "#")),
+                Language::Go => format!("func {name}() {{\n{filler}\n}}\n"),
+                // A class that fits is one chunk, so each method gets its own.
+                Language::Java => {
+                    format!("class {name} {{\n  void run() {{\n{filler}\n  }}\n}}\n")
+                }
+                _ => format!("void {name}(void) {{\n{filler}\n}}\n"),
+            }
+        };
+        let text = match language {
+            Language::Go => format!("package main\n\n{}\n{}", body(first), body(second)),
+            _ => format!("{}\n{}", body(first), body(second)),
+        };
+        let chunks = chunk_file(&source(path, FileKind::Code(language), text));
+
+        assert_eq!(chunks.len(), 2, "{path}: {chunks:#?}");
+        assert!(chunks.iter().all(|c| c.language == language.as_str()));
+        assert!(chunks[0].text.contains(first) && !chunks[0].text.contains(second));
+        assert!(chunks[1].text.contains(second));
+    }
+
+    #[test]
+    fn go_java_c_cpp_and_ruby_are_cut_along_their_definitions() {
+        splits_between("main.go", Language::Go, "Serve", "Shutdown");
+        splits_between("App.java", Language::Java, "Start", "Stop");
+        splits_between("list.c", Language::C, "push", "pop");
+        splits_between("engine.cpp", Language::Cpp, "tick", "draw");
+        splits_between("worker.rb", Language::Ruby, "perform", "retry_later");
     }
 
     #[test]
