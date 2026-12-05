@@ -40,7 +40,7 @@ a `branch` only when the user names one, with `default` meaning the default bran
 browser turns `default` into each repository's own default branch. Without a branch, every
 index keeps the branch it follows (ADR-010 decision 7). `set_auto_reindex` must
 say on or off; without `enabled`, the reply asks which. Conversations are named by their number in the list, so the model can only pick one
-of the user's own. "Delete this chat" with no number means the open one. `retry_answer` means the open conversation's last answer, and with none open the reply says so. The local parser matches "try again" only as the whole message, so "try again with the tests" stays a question. `sign_out` signs out this session, or with `everywhere`, every session. The browser asks first before signing out everywhere, because that reaches other devices. An unscoped question goes to the focused repository, or else to the only indexed
+of the user's own. "Delete this chat" with no number means the open one. `retry_answer` means the open conversation's last answer, and with none open the reply says so. The local parser matches "try again" only as the whole message, so "try again with the tests" stays a question. `install_app` takes a `repository` when the user names one by link or `owner/name`. The server then answers with GitHub's install link for it, or why GitHub would refuse: the App is private to another account, or no such account exists (ADR-009 decision 7). `sign_out` signs out this session, or with `everywhere`, every session. The browser asks first before signing out everywhere, because that reaches other devices. An unscoped question goes to the focused repository, or else to the only indexed
 one, if there is exactly one.
 
 **3. The server decides; the client acts.**

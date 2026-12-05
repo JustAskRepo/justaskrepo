@@ -12,13 +12,16 @@ export default function InstallAppButton({
   label = "Install GitHub App",
   size = "lg",
   className = "",
+  repository,
 }: {
   label?: string;
   size?: "lg" | "sm";
   className?: string;
+  /** `owner/name`: GitHub opens with that account and repository already chosen. */
+  repository?: string;
 }) {
   const handleInstall = () => {
-    window.location.href = githubAppInstallUrl();
+    window.location.href = githubAppInstallUrl(repository);
   };
 
   const dims = size === "lg" ? "h-13 px-7 text-base" : "h-9 px-4 text-sm";

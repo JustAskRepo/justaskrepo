@@ -61,7 +61,11 @@ pub(crate) enum PromptIntent {
         repository_ids: Vec<RepositoryId>,
         enabled: bool,
     },
-    Install,
+    /// Install the App; on one repository when the user named one that is not
+    /// in their list, as they wrote it (a link or `owner/name`).
+    Install {
+        repository: Option<String>,
+    },
     Refresh,
     Ask {
         repository_ids: Vec<RepositoryId>,
@@ -174,7 +178,11 @@ pub(crate) fn resolve(tool: &str, args: &Value, prompt: &str, at: Situation<'_>)
                 text: "Should automatic re-indexing be on or off?".to_owned(),
             },
         },
-        "install_app" => PromptIntent::Install,
+        "install_app" => PromptIntent::Install {
+            repository: text_arg("repository")
+                .filter(|r| !r.is_empty())
+                .map(str::to_owned),
+        },
         "refresh_repositories" => PromptIntent::Refresh,
         "ask_about_code" => PromptIntent::Ask {
             repository_ids: or_only_searchable(or_focused(named()), repos),
@@ -317,7 +325,9 @@ of @x\" is dev, \"index @x on main\" is main, \"the default branch\" is default.
 - Having indexes re-index themselves from now on whenever their branch moves, or stopping \
 that: set_auto_reindex, with enabled true or false. \"Keep @x up to date\" turns it on; \
 \"re-index @x\" is index_repositories, a one-off.
-- Adding or connecting repositories: install_app. Syncing with GitHub or checking for new \
+- Adding or connecting repositories: install_app. When the user names a repository by link or \
+owner/name, as in \"https://github.com/acme/app install this\", pass it as repository, as written. \
+Syncing with GitHub or checking for new \
 commits: refresh_repositories.
 - Listing past conversations: show_history. Starting over: new_conversation.
 - open_conversation only when the user asks to open, reopen, continue or go back to a past \
@@ -594,6 +604,19 @@ mod tests {
         assert_eq!(
             run("sign_out", json!({ "everywhere": true })),
             PromptIntent::SignOut { everywhere: true }
+        );
+        assert_eq!(
+            run("install_app", json!({})),
+            PromptIntent::Install { repository: None }
+        );
+        assert_eq!(
+            run(
+                "install_app",
+                json!({ "repository": " https://github.com/JustAskRepo/justaskrepo " })
+            ),
+            PromptIntent::Install {
+                repository: Some("https://github.com/JustAskRepo/justaskrepo".to_owned())
+            }
         );
         let nothing_open = Situation {
             open_conversation: None,

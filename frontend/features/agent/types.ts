@@ -1,4 +1,4 @@
-import type { ChatCitation, ConversationSummary, IndexStatus } from "@/types/api";
+import type { ChatCitation, ConversationSummary, IndexStatus, InstallProblem } from "@/types/api";
 import type { FriendlyError } from "@/lib/errors";
 
 export type RepoFilter = IndexStatus | "attention" | "all";
@@ -15,7 +15,8 @@ export type Intent =
   | { kind: "index"; repoIds: string[]; branch: string | null; confirmed: boolean }
   /** Whether these indexes re-index themselves when their branch moves. */
   | { kind: "autoReindex"; repoIds: string[]; enabled: boolean }
-  | { kind: "install" }
+  /** `repository`: `owner/name` the user named; `problem`: why GitHub won't install the App there. */
+  | { kind: "install"; repository: string | null; problem: InstallProblem | null }
   | { kind: "refresh" }
   | { kind: "ask"; repoIds: string[]; question: string }
   | { kind: "newChat" }
@@ -41,7 +42,8 @@ export type Block =
   | { type: "progress"; repoIds: string[] }
   /** `then` runs if the user accepts; `action` labels that button. */
   | { type: "confirm"; prompt: string; action: string; then: Intent; state: "pending" | "accepted" | "declined" }
-  | { type: "connect"; target: "signin" | "install" }
+  /** `repository` opens GitHub's install page with that repository already chosen. */
+  | { type: "connect"; target: "signin" | "install"; repository?: string }
   | { type: "error"; error: FriendlyError }
   /** `note` says why an unsettled answer is not streaming; `replyId` is the stored answer. */
   | {

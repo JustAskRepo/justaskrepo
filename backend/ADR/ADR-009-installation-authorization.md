@@ -99,6 +99,20 @@ user's links. The user signing in is therefore not announced in `RepoUninstalled
 because the login has just created their session and revoking it would sign them straight
 back out. `InstallationRemovedEvent` still purges the data.
 
+**7. An install link can name the repository, and the App says up front when GitHub will
+refuse it.**
+
+`GetInstallLinkQuery { repository }` takes a link or `owner/name` and returns GitHub's
+documented install URL with `suggested_target_id` (the owner's account id) and
+`repository_ids[]` filled in. The ids come from GitHub's public API, unauthenticated, so a
+private repository resolves to its owner only and GitHub asks for the repository.
+A private App installs only on its owner's account. When GitHub says the App is private
+(`GET /apps/{slug}` returns 404) and the target is another account, the response carries
+`AppPrivate { app_owner }` instead of a link GitHub would reject. The fix is the owner's:
+make the App public in its settings. A lookup that fails degrades to the plain install link
+and never an error, because GitHub's own page still works. `GET /api/installations/new`
+takes the same `?repository=`.
+
 ## Rationale
 
 **Why reconcile at login (1).** The three options were:

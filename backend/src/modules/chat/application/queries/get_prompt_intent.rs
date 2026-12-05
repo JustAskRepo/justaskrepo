@@ -81,7 +81,7 @@ pub(crate) async fn run(
             repository_ids,
             enabled,
         },
-        PromptIntent::Install => PromptIntentResponse::Install,
+        PromptIntent::Install { repository } => PromptIntentResponse::Install { repository },
         PromptIntent::Refresh => PromptIntentResponse::Refresh,
         PromptIntent::Ask {
             repository_ids,

@@ -8,7 +8,10 @@ use serde::Deserialize;
 
 use crate::{
     infrastructure::AppContext,
-    modules::installations::{GetInstallationUrlQuery, handle_get_installation_url},
+    modules::installations::{
+        GetInstallLinkQuery, GetInstallationUrlQuery, handle_get_install_link,
+        handle_get_installation_url,
+    },
     shared_kernel::error::AppError,
 };
 
@@ -31,9 +34,31 @@ pub fn routes() -> Router<AppContext> {
 /// browser follows this redirect to GitHub's installation screen. Keeping the
 /// GitHub URL server-side is the same shape as sign-in: the frontend holds no
 /// GitHub URLs of its own.
-async fn new_installation(State(ctx): State<AppContext>) -> Result<Redirect, AppError> {
-    let res = handle_get_installation_url(GetInstallationUrlQuery, &ctx).await?;
-    Ok(Redirect::temporary(&res.install_url))
+///
+/// `?repository=` (a link or `owner/name`) opens the page with that account and
+/// repository already chosen.
+async fn new_installation(
+    State(ctx): State<AppContext>,
+    Query(query): Query<NewInstallationQuery>,
+) -> Result<Redirect, AppError> {
+    let url = match query.repository.filter(|r| !r.trim().is_empty()) {
+        Some(repository) => {
+            handle_get_install_link(GetInstallLinkQuery { repository }, &ctx)
+                .await?
+                .install_url
+        }
+        None => {
+            handle_get_installation_url(GetInstallationUrlQuery, &ctx)
+                .await?
+                .install_url
+        }
+    };
+    Ok(Redirect::temporary(&url))
+}
+
+#[derive(Debug, Deserialize)]
+struct NewInstallationQuery {
+    repository: Option<String>,
 }
 
 /// Where GitHub returns a user after they install the App.

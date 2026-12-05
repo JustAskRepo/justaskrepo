@@ -16,7 +16,8 @@ use crate::modules::installations::application::commands::{
     link_user_installations, refresh_user_installations, remove_installation, sync_installation,
 };
 use crate::modules::installations::application::queries::{
-    get_installation_status, get_installation_token, get_installation_url, list_user_repositories,
+    get_install_link, get_installation_status, get_installation_token, get_installation_url,
+    list_user_repositories,
 };
 use crate::{
     infrastructure::AppContext,
@@ -329,4 +330,45 @@ pub async fn handle_get_installation_url(
     ctx: &AppContext,
 ) -> Result<InstallationUrlResponse, AppError> {
     get_installation_url::run(query, ctx.installations.clone())
+}
+
+// handle_get_install_link────────────────────────────────────────────────────
+/// Where to send a user who wants the App on one repository they named, as a
+/// link or `owner/name`: GitHub's install page with that account, and the
+/// repository when it is public, already chosen.
+///
+/// It reads only what GitHub shows anyone, plus the App's own owner, and never
+/// fails: when GitHub cannot be reached the link is the plain install page and
+/// `problem` is `None`.
+#[derive(Debug)]
+pub struct GetInstallLinkQuery {
+    pub repository: String,
+}
+
+#[derive(Debug)]
+pub struct InstallLinkResponse {
+    /// `owner/name` as GitHub spells it when the repository is public, else as
+    /// given; `None` when what was given is not a repository.
+    pub repository: Option<RepoFullName>,
+    pub install_url: String,
+    /// Why installing there will not work, when that is known in advance.
+    pub problem: Option<InstallProblem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallProblem {
+    /// Not a GitHub repository link or `owner/name`.
+    NotARepository,
+    /// GitHub has no user or organization by that name.
+    AccountNotFound,
+    /// The App is private, so GitHub installs it only on `app_owner`'s account.
+    AppPrivate { app_owner: String },
+}
+
+#[tracing::instrument(skip(ctx))]
+pub async fn handle_get_install_link(
+    query: GetInstallLinkQuery,
+    ctx: &AppContext,
+) -> Result<InstallLinkResponse, AppError> {
+    Ok(get_install_link::run(query, ctx.installations.clone(), &ctx.http).await)
 }

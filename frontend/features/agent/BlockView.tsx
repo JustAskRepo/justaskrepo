@@ -36,7 +36,7 @@ export default function BlockView({
       return block.target === "signin" ? (
         <GitHubButton size="sm" />
       ) : (
-        <InstallAppButton label="Install on GitHub" size="sm" />
+        <InstallAppButton label="Install on GitHub" size="sm" repository={block.repository} />
       );
 
     case "confirm":

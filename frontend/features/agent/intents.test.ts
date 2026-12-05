@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { branchFor, branchIn, confirmReply, fromWire, mentionedRepos, parseIntent } from "@/features/agent/intents";
+import { branchFor, branchIn, confirmReply, fromWire, mentionedRepos, namedRepository, parseIntent } from "@/features/agent/intents";
 import type { Intent } from "@/features/agent/types";
 import type { IndexStatus, RepoSummary, WireIntent } from "@/types/api";
 
@@ -46,7 +46,11 @@ describe("fromWire", () => {
       { kind: "deleteChat", conversationId: null, confirmed: false },
     ],
     [{ kind: "reply", text: "hello" }, { kind: "say", text: "hello" }],
-    [{ kind: "install" }, { kind: "install" }],
+    [{ kind: "install" }, { kind: "install", repository: null, problem: null }],
+    [
+      { kind: "install", repository: "JustAskRepo/justaskrepo", problem: { code: "app_private", app_owner: "aarya626" } },
+      { kind: "install", repository: "JustAskRepo/justaskrepo", problem: { code: "app_private", app_owner: "aarya626" } },
+    ],
     [{ kind: "refresh" }, { kind: "refresh" }],
     [{ kind: "history" }, { kind: "history" }],
   ])("maps %j", (wire, intent) => {
@@ -63,8 +67,11 @@ describe("parseIntent", () => {
   it.each<[string, Intent]>([
     ["help", { kind: "help" }],
     ["what can you do", { kind: "help" }],
-    ["add a repo", { kind: "install" }],
-    ["install the github app", { kind: "install" }],
+    ["add a repo", { kind: "install", repository: null, problem: null }],
+    ["install the github app", { kind: "install", repository: null, problem: null }],
+    ["https://github.com/JustAskRepo/justaskrepo install this repo", { kind: "install", repository: "JustAskRepo/justaskrepo", problem: null }],
+    ["install github.com/acme/api.git please", { kind: "install", repository: "acme/api", problem: null }],
+    ["add acme/web-app.", { kind: "install", repository: "acme/web-app", problem: null }],
     ["refresh", { kind: "refresh" }],
     ["sync", { kind: "refresh" }],
     ["new chat", { kind: "newChat" }],
@@ -160,5 +167,13 @@ describe("confirmReply", () => {
     ["index @web", null],
   ])("%s", (reply, answer) => {
     expect(confirmReply(reply)).toBe(answer);
+  });
+});
+
+describe("namedRepository", () => {
+  it("reads links and owner/name, never an @mention", () => {
+    expect(namedRepository("<https://www.github.com/acme/api/tree/main>")).toBe("acme/api");
+    expect(namedRepository("install @acme/api")).toBeNull();
+    expect(namedRepository("install the app")).toBeNull();
   });
 });

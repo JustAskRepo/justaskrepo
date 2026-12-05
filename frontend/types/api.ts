@@ -128,6 +128,13 @@ export interface ChatMessage {
   created_at: string;
 }
 
+/** Why the App can't be installed on a repository the user named. */
+export type InstallProblem =
+  | { code: "not_a_repository" }
+  | { code: "account_not_found" }
+  /** The App is private, so GitHub installs it only on `app_owner`'s account. */
+  | { code: "app_private"; app_owner: string };
+
 /** POST /chat/intents — what a prompt asks for, as chosen by the backend router. */
 export type WireIntent =
   | { kind: "list"; filter: "all" | "indexed" | "never_indexed" | "stale" | "failed" | "indexing" | "attention" }
@@ -135,7 +142,8 @@ export type WireIntent =
   /** `branch`: one the user named, `"default"` for the default branch, or absent to keep each index's own. */
   | { kind: "index"; repository_ids: string[]; branch?: string | null }
   | { kind: "set_auto_reindex"; repository_ids: string[]; enabled: boolean }
-  | { kind: "install" }
+  /** `repository`: `owner/name` when the prompt named one; `problem`: why GitHub won't install the App there. */
+  | { kind: "install"; repository?: string | null; problem?: InstallProblem | null }
   | { kind: "refresh" }
   | { kind: "ask"; repository_ids: string[]; question: string }
   | { kind: "new_chat" }

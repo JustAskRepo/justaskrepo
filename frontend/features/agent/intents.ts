@@ -37,12 +37,26 @@ export function fromWire(wire: WireIntent): Intent | null {
     case "reply":
       return { kind: "say", text: wire.text };
     case "install":
+      return { kind: "install", repository: wire.repository ?? null, problem: wire.problem ?? null };
     case "refresh":
     case "history":
       return { kind: wire.kind };
     default:
       return null;
   }
+}
+
+const GITHUB_LINK = /(?:https?:\/\/)?(?:www\.)?github\.com\/([a-z\d-]+)\/([\w.-]+)/i;
+const OWNER_NAME = /(?<![@\w./-])([a-z\d][a-z\d-]*)\/([\w.-]+)/i;
+
+/**
+ * A GitHub repository the text names, by link or as `owner/name`, written
+ * `owner/name`. `@mentions` are repositories already connected, so not this.
+ */
+export function namedRepository(text: string): string | null {
+  const [, owner, raw] = text.match(GITHUB_LINK) ?? text.match(OWNER_NAME) ?? [];
+  const name = raw?.replace(/[.]+$/, "").replace(/\.git$/i, "");
+  return owner && name ? `${owner}/${name}` : null;
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -151,8 +165,10 @@ export function parseIntent(
 
   if (/^(help|\?|what can you do)/.test(t)) return { kind: "help" };
 
+  const named = /\b(add|install|connect)\b/.test(t) ? namedRepository(text) : null;
+  if (named) return { kind: "install", repository: named, problem: null };
   if (/\b(add|install|connect)\b.*\b(repos?|repositor\w*|github app|app)\b/.test(t)) {
-    return { kind: "install" };
+    return { kind: "install", repository: null, problem: null };
   }
 
   if (/^(refresh|sync|reload)\b/.test(t)) return { kind: "refresh" };

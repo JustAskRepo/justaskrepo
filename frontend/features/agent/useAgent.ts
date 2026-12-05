@@ -18,7 +18,7 @@ import {
 } from "@/lib/api-client";
 import { followReply, isFinal, type FollowedReply } from "@/features/chat/stream";
 import { branchFor, confirmReply, fromWire, matchesFilter, parseIntent } from "@/features/agent/intents";
-import { SIGNED_OUT, autoReindexReport, failure, indexReport, plural, text } from "@/features/agent/replies";
+import { SIGNED_OUT, autoReindexReport, failure, indexReport, installReply, plural, text } from "@/features/agent/replies";
 import { nextId, pendingConfirm, reducer, toTurns } from "@/features/agent/thread";
 import { withConversation } from "@/features/agent/url";
 import type { Block, Intent } from "@/features/agent/types";
@@ -27,7 +27,7 @@ import type { ConversationDetail, RepoSummary } from "@/types/api";
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 const HELP =
-  "Ask anything about your code: mention a repository with @ and I'll answer from its index, with links to the exact lines. I can also list your repositories and how current each index is, queue indexing or keep an index up to date by itself (\"keep @repo up to date\"), add repositories through GitHub, have a failed answer written again (\"try again\"), show your past conversations (\"history\"), reopen or delete one by what it was about, and start a fresh one (\"new chat\"). \"Sign out\" signs you out here, and \"sign out everywhere\" on every device.";
+  "Ask anything about your code: mention a repository with @ and I'll answer from its index, with links to the exact lines. I can also list your repositories and how current each index is, queue indexing or keep an index up to date by itself (\"keep @repo up to date\"), add repositories through GitHub (paste a repository link and say \"install\"), have a failed answer written again (\"try again\"), show your past conversations (\"history\"), reopen or delete one by what it was about, and start a fresh one (\"new chat\"). \"Sign out\" signs you out here, and \"sign out everywhere\" on every device.";
 
 /** How long the backend router gets before the local parser answers instead. */
 const ROUTER_DEADLINE_MS = 3500;
@@ -227,10 +227,7 @@ export function useAgent({ repos, reposError, refresh, reload, restoreConversati
         case "say":
           return [text(intent.text)];
         case "install":
-          return [
-            text("Repositories are added on GitHub. Install the app on the ones you want and they'll show up here."),
-            { type: "connect", target: "install" },
-          ];
+          return installReply(intent.repository, intent.problem, all);
         case "refresh": {
           const fresh = await refresh();
           if (!fresh) return [text("Couldn't reach GitHub just now. Try again in a moment.")];

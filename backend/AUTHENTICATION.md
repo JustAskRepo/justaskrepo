@@ -124,7 +124,7 @@ outside `/api` is unreachable in development.
 | `POST /api/auth/logout` | Revoke the current session |
 | `POST /api/auth/logout/all` | Revoke every session for this user |
 | `GET  /api/me` | Authenticated profile, or `401` |
-| `GET  /api/installations/new` | 302 to the App's install page on GitHub |
+| `GET  /api/installations/new` | 302 to the App's install page on GitHub; `?repository=` (a link or `owner/name`) preselects that account and repository (ADR-009 §7) |
 | `GET  /api/repositories` | Repos visible to this user; `?refresh=1` re-reads GitHub (6 a minute per user, then served as stored, ADR-007 §5) |
 | `GET  /api/repositories/{id}/status` | Index status |
 | `POST /api/repositories/{id}/index` | Enqueue indexing; optional `{ "branch" }` switches the indexed branch |

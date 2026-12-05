@@ -74,7 +74,15 @@ pub(in crate::modules::chat) fn declarations() -> Value {
         {
             "name": "install_app",
             "description": "Add or connect more repositories by installing the GitHub App.",
-            "parameters": { "type": "object", "properties": {} }
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repository": {
+                        "type": "string",
+                        "description": "Only when the user names a repository to add, by link or owner/name: exactly as written. Leave it out otherwise."
+                    }
+                }
+            }
         },
         {
             "name": "refresh_repositories",

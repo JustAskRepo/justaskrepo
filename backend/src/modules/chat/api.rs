@@ -408,7 +408,11 @@ pub enum PromptIntentResponse {
         repository_ids: Vec<RepositoryId>,
         enabled: bool,
     },
-    Install,
+    /// Install the App; `repository` is a link or `owner/name` the user named,
+    /// unchecked, for the caller to resolve with `installations`.
+    Install {
+        repository: Option<String>,
+    },
     Refresh,
     Ask {
         repository_ids: Vec<RepositoryId>,

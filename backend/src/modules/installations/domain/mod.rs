@@ -7,4 +7,5 @@
 // Never pub — outsiders use the module via api.rs only.
 
 pub(super) mod events;
+pub(super) mod install_target;
 pub(super) mod installation;

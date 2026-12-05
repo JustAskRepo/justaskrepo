@@ -41,6 +41,44 @@ pub(in crate::modules::installations) fn build_install_url(app_slug: &str) -> St
     format!("{GITHUB}/apps/{app_slug}/installations/new")
 }
 
+/// The install page with the account, and the repository when known, already
+/// chosen, in the form GitHub documents for this (`suggested_target_id` and
+/// `repository_ids[]`).
+pub(in crate::modules::installations) fn build_targeted_install_url(
+    app_slug: &str,
+    account_id: i64,
+    repository_id: Option<i64>,
+) -> String {
+    let repository =
+        repository_id.map_or_else(String::new, |id| format!("&repository_ids%5B%5D={id}"));
+    format!(
+        "{GITHUB}/apps/{app_slug}/installations/new/permissions?suggested_target_id={account_id}{repository}"
+    )
+}
+
+#[derive(Deserialize)]
+struct AppDto {
+    owner: AppOwnerDto,
+}
+
+#[derive(Deserialize)]
+struct AppOwnerDto {
+    login: String,
+}
+
+/// The account that owns the App, which is the only account a private App can
+/// be installed on.
+#[tracing::instrument(skip_all, err)]
+pub(in crate::modules::installations) async fn app_owner(
+    app_id: u64,
+    private_key_pem: &SecretString,
+    http: &reqwest::Client,
+) -> Result<String, AppError> {
+    let app_jwt = mint_app_jwt(app_id, private_key_pem)?;
+    let app: AppDto = get_json(&format!("{GITHUB_API}/app"), &app_jwt, http).await?;
+    Ok(app.owner.login)
+}
+
 #[derive(Serialize)]
 struct AppJwtClaims {
     iat: i64,

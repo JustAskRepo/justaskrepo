@@ -8,6 +8,7 @@
 
 pub(super) mod github_api;
 pub(super) mod github_app_client;
+pub(super) mod github_public;
 pub(super) mod github_user_client;
 pub(super) mod installation_repository;
 pub(super) mod installation_sync_throttle;

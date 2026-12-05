@@ -246,8 +246,9 @@ export function githubLoginUrl(): string {
  * no env vars, so the frontend must not try to construct it: it asks Axum,
  * exactly as sign-in does.
  */
-export function githubAppInstallUrl(): string {
-  return `${API_BASE}/installations/new`;
+export function githubAppInstallUrl(repository?: string): string {
+  const base = `${API_BASE}/installations/new`;
+  return repository ? `${base}?${new URLSearchParams({ repository })}` : base;
 }
 
 /** GET /api/me — identity behind the session cookie. 401 when signed out. */

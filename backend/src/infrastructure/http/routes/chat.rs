@@ -36,7 +36,10 @@ use crate::{
     modules::indexing::{
         ListIndexStatusesQuery, SearchCodeQuery, handle_list_index_statuses, handle_search_code,
     },
-    modules::installations::{ListUserRepositoriesQuery, handle_list_user_repositories},
+    modules::installations::{
+        GetInstallLinkQuery, InstallProblem, ListUserRepositoriesQuery, handle_get_install_link,
+        handle_list_user_repositories,
+    },
     shared_kernel::{
         error::AppError,
         types::{ConversationId, MessageId, RepoFullName, RepositoryId, UserId},
@@ -84,7 +87,12 @@ enum IntentFrame {
         repository_ids: Vec<String>,
         enabled: bool,
     },
-    Install,
+    /// `repository` is `owner/name` when one was named; `problem` says why
+    /// GitHub will not install the App there, when that is known.
+    Install {
+        repository: Option<String>,
+        problem: Option<InstallProblemFrame>,
+    },
     Refresh,
     Ask {
         repository_ids: Vec<String>,
@@ -109,6 +117,24 @@ enum IntentFrame {
     },
 }
 
+#[derive(Debug, Serialize)]
+#[serde(tag = "code", rename_all = "snake_case")]
+enum InstallProblemFrame {
+    NotARepository,
+    AccountNotFound,
+    AppPrivate { app_owner: String },
+}
+
+impl From<InstallProblem> for InstallProblemFrame {
+    fn from(problem: InstallProblem) -> Self {
+        match problem {
+            InstallProblem::NotARepository => Self::NotARepository,
+            InstallProblem::AccountNotFound => Self::AccountNotFound,
+            InstallProblem::AppPrivate { app_owner } => Self::AppPrivate { app_owner },
+        }
+    }
+}
+
 impl From<PromptIntentResponse> for IntentFrame {
     fn from(intent: PromptIntentResponse) -> Self {
         let ids = |ids: Vec<RepositoryId>| ids.into_iter().map(|id| id.0.to_string()).collect();
@@ -131,7 +157,10 @@ impl From<PromptIntentResponse> for IntentFrame {
                 repository_ids: ids(repository_ids),
                 enabled,
             },
-            PromptIntentResponse::Install => Self::Install,
+            PromptIntentResponse::Install { .. } => Self::Install {
+                repository: None,
+                problem: None,
+            },
             PromptIntentResponse::Refresh => Self::Refresh,
             PromptIntentResponse::Ask {
                 repository_ids,
@@ -223,7 +252,22 @@ async fn prompt_intent(
         &ctx,
     )
     .await?;
-    Ok(Json(IntentFrame::from(intent)))
+    // A repository the user named is resolved by `installations`, which knows
+    // where the App can be installed; `chat` only passed on what was written.
+    let frame = match intent {
+        PromptIntentResponse::Install {
+            repository: Some(named),
+        } => {
+            let link =
+                handle_get_install_link(GetInstallLinkQuery { repository: named }, &ctx).await?;
+            IntentFrame::Install {
+                repository: link.repository.map(|r| r.0),
+                problem: link.problem.map(InstallProblemFrame::from),
+            }
+        }
+        other => IntentFrame::from(other),
+    };
+    Ok(Json(frame))
 }
 
 #[derive(Debug, Deserialize)]

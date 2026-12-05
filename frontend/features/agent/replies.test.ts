@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SIGNED_OUT, autoReindexReport, failure, indexReport, names } from "@/features/agent/replies";
+import { SIGNED_OUT, autoReindexReport, failure, indexReport, installReply, names } from "@/features/agent/replies";
 import { ApiError, NetworkError } from "@/lib/api-client";
 import type { EnqueueIndexResponse, RepoSummary } from "@/types/api";
 
@@ -101,5 +101,31 @@ describe("autoReindexReport", () => {
     expect(report).toEqual([
       { type: "text", text: "Couldn't turn automatic re-indexing on for acme/a and acme/b: index this repository first." },
     ]);
+  });
+});
+
+describe("installReply", () => {
+  it("opens GitHub on the named repository", () => {
+    const blocks = installReply("JustAskRepo/justaskrepo", null, [repo("a")]);
+    expect(blocks.at(-1)).toEqual({ type: "connect", target: "install", repository: "JustAskRepo/justaskrepo" });
+  });
+
+  it("says a repository is already connected instead of installing again", () => {
+    expect(installReply("ACME/a", null, [repo("a")])).toEqual([
+      { type: "text", text: "acme/a is already connected." },
+      { type: "repos", repoIds: ["a"] },
+    ]);
+  });
+
+  it("explains a private App with no button GitHub would refuse", () => {
+    const blocks = installReply("JustAskRepo/justaskrepo", { code: "app_private", app_owner: "aarya626" }, []);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ type: "text", text: expect.stringContaining("Make public") });
+  });
+
+  it("names a missing account, and falls back to the plain install for anything else", () => {
+    expect(installReply("nobody/x", { code: "account_not_found" }, [])).toHaveLength(1);
+    expect(installReply(null, null, null).at(-1)).toEqual({ type: "connect", target: "install" });
+    expect(installReply("x", { code: "not_a_repository" }, []).at(-1)).toEqual({ type: "connect", target: "install" });
   });
 });

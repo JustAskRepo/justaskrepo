@@ -1,6 +1,6 @@
 import { describeError } from "@/lib/errors";
 import type { Block } from "@/features/agent/types";
-import type { EnqueueIndexResponse, RepoSummary } from "@/types/api";
+import type { EnqueueIndexResponse, InstallProblem, RepoSummary } from "@/types/api";
 
 /** Pieces the agent's replies are built from, kept pure so they can be tested. */
 
@@ -105,4 +105,43 @@ export function autoReindexReport(
     blocks.push(text(`Couldn't turn automatic re-indexing ${enabled ? "on" : "off"} for ${names(repos)}: ${reason}.`));
   }
   return signedOut ? [...blocks, ...SIGNED_OUT] : blocks;
+}
+
+/** What "install the App" says: for a named repository, whether GitHub will take it there. */
+export function installReply(
+  repository: string | null,
+  problem: InstallProblem | null,
+  repos: readonly RepoSummary[] | null,
+): Block[] {
+  const general: Block = { type: "connect", target: "install" };
+  if (repository === null || problem?.code === "not_a_repository") {
+    return [
+      text(
+        repository === null
+          ? "Repositories are added on GitHub. Install the app on the ones you want and they'll show up here."
+          : "That doesn't look like a GitHub repository. Paste its link, like https://github.com/owner/name, or install the app and pick it on GitHub.",
+      ),
+      general,
+    ];
+  }
+  const connected = repos?.find((r) => r.full_name.toLowerCase() === repository.toLowerCase());
+  if (connected) {
+    return [text(`${connected.full_name} is already connected.`), { type: "repos", repoIds: [connected.repository_id] }];
+  }
+  const owner = repository.split("/")[0];
+  switch (problem?.code) {
+    case "account_not_found":
+      return [text(`GitHub has no account or repository named ${repository}. Check the link and try again.`)];
+    case "app_private":
+      return [
+        text(
+          `The app is private to ${problem.app_owner}, so GitHub will only install it on ${problem.app_owner}'s repositories, not on ${owner}'s. To add ${repository}, make the app public in its GitHub settings (Advanced → Make public), then ask again.`,
+        ),
+      ];
+    default:
+      return [
+        text(`Install the app on ${repository}: GitHub opens with ${owner} and the repository already chosen. Once you save it there, it shows up here.`),
+        { type: "connect", target: "install", repository },
+      ];
+  }
 }
