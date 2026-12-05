@@ -27,19 +27,23 @@ pub(super)    → application/ accessing domain/ within same module
 
 Any cross-module internal import is a **compile error**. This is free and instant.
 
-## Layer 2: Automated Architecture Tests (`tests/architecture/`)
+## Layer 2: Automated Architecture Tests (`tests/architecture.rs`)
 
-Run via `cargo test --test architecture`. These tests assert structural rules the compiler cannot:
+Run via `cargo test --test architecture`. These tests read the source and assert the
+structural rules the compiler cannot:
 
-- Module `domain/` has no dependency on `infrastructure/` (via import analysis)
-- All types in `api.rs` are public and async
-- No module's `mod.rs` re-exports anything other than `api.rs` items
-- All domain events implement the `DomainEvent` trait
-- Event names end in `Event` suffix
+1. No module reaches into another module's `domain/`, `application/` or `infrastructure/`
+2. `domain/` does not depend on `infrastructure/`
+3. `domain/` is pure: no async, no I/O, no framework crates
+4. Every public `api.rs` handler is `async`
+5. A module's `mod.rs` re-exports only from `api.rs`
+6. Every module has all four layers
+7. Event names are past tense and end in `Event`
+8. `shared_kernel/` imports nothing from `modules/`
+9. `shared_kernel/` imports no framework crate
+10. Environment variables are read only in `infrastructure/config.rs`
 
-These tests run in CI and **block merge** on failure.
-
-> Architecture tests will be added once initial module scaffolding is complete.
+They run in the pre-commit hook and in CI, and **block merge** on failure.
 
 ## Layer 3: Code Review + ADR Process
 

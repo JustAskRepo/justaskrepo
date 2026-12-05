@@ -31,30 +31,28 @@ justaskrepo/
 ├── frontend/                     # Next.js 16 web app
 └── backend/                      # Rust + Axum (single `backend` crate)
     ├── ARCHITECTURE.md           # Software Architecture Document
-    ├── ADR/                      # Architecture Decision Records (ADR-001…006)
+    ├── ADR/                      # Architecture Decision Records (ADR-001…012)
     ├── MODULE_TEMPLATE/          # scaffold to copy when adding a module
     └── src/
-        ├── main.rs               # composition root: routes + event subscriptions
+        ├── main.rs               # composition root: event subscriptions, workers, server
         ├── modules/
         │   ├── auth/             # GitHub OAuth, session management
         │   ├── installations/    # GitHub App installations, repo access
-        │   ├── indexing/         # cloning, Tree-sitter chunking, embedding, Qdrant
+        │   ├── indexing/         # tarball download, Tree-sitter chunking, embedding, Qdrant
         │   ├── chat/             # RAG pipeline, conversations, LLM calls
         │   └── webhooks/         # webhook ingestion, signature verification, routing
         ├── shared_kernel/        # primitives only: types, errors, DomainEvent trait
-        └── infrastructure/       # cross-cutting: db pool, config, event bus
+        └── infrastructure/       # cross-cutting: db pool, config, event bus, HTTP routes
 ```
 
 Every module has the same four layers — `api.rs`, `domain/`, `application/`, `infrastructure/` — with no exceptions. See `backend/ARCHITECTURE.md` for the module responsibility table and `backend/ADR/` for the reasoning behind each rule.
-
-> Module scaffolding is in progress: `MODULE_TEMPLATE/` is the canonical starting point for each of the modules listed above.
 
 ---
 
 ## Features
 
 - **Repo Chat** — ask questions about any connected repository in natural language
-- **Semantic Search** — hybrid BM25 + vector search over code chunks
+- **Semantic Search** — vector search over code chunks, each embedded with its file path
 - **AST-aware Chunking** — Tree-sitter parses Rust, Python, TypeScript, JavaScript, Go, Java, C, C++ and Ruby into meaningful chunks; other text files are split by lines
 - **GitHub App Integration** — fine-grained repo access via GitHub App installation
 - **Multi-repo Support** — connect and query multiple repositories
@@ -64,9 +62,9 @@ Every module has the same four layers — `api.rs`, `domain/`, `application/`, `
 ## How it works
 
 1. **Connect** — install the GitHub App on a repository for fine-grained, per-install access.
-2. **Index** — the default branch, or any branch you name ("index the dev branch of @repo"). The `indexing` module clones the repo, parses source with Tree-sitter into AST-aware chunks that respect function and module boundaries, and generates embeddings via the Gemini Embeddings API.
+2. **Index** — the default branch, or any branch you name ("index the dev branch of @repo"). The `indexing` module streams the commit's tarball from GitHub (no clone, nothing written to disk), parses source with Tree-sitter into AST-aware chunks that respect function and module boundaries, and generates embeddings via the Gemini Embeddings API.
 3. **Store** — chunks and their vectors land in Qdrant; metadata lives in PostgreSQL. Indexing jobs are queued in PostgreSQL and run by in-process workers off the request path; Valkey holds live job progress, sessions, and cached GitHub tokens (ADR-010).
-4. **Retrieve** — queries run through a hybrid pipeline combining BM25 keyword matching with vector similarity, returning semantically coherent code units.
+4. **Retrieve** — a question (with the one before it, for follow-ups) is embedded and matched against the repository's chunks in Qdrant by vector similarity, returning whole functions and types rather than arbitrary line ranges. Keyword (hybrid) search is not built: it is planned only once a labelled question set shows it helps.
 5. **Answer** — retrieved context grounds a Gemini-powered chat interface that responds with relevant code.
 6. **Keep up** — each index tracks its branch and shows when it falls behind. Ask to keep a repository up to date and it re-indexes itself once the pushes settle, embedding only the chunks that changed (ADR-010).
 

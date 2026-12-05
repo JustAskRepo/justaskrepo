@@ -14,16 +14,18 @@ frontend/
   vitest.config.mts                  # `npm test`: unit tests for pure logic, as *.test.ts beside the code
   app/
     layout.tsx                       # root layout (static)
-    page.tsx                         # marketing landing ("/") — static
-    (auth)/login/page.tsx            # GitHub OAuth entry — static
+    page.tsx                         # marketing landing ("/") — static; sign-in starts here
     dashboard/page.tsx               # "use client": the app — one conversation (Axum's post-login redirect)
   components/                        # dumb, reusable presentational components (markdown.tsx renders answers)
   features/                          # feature-scoped UI + logic
     agent/                           # thread, prompt bar, reply blocks, intent → action (thread.ts: the pure reducer)
     repos/{useRepos.ts,status.ts,progress.ts,RepoStatusBadge.tsx}  # list, and live job progress while indexing
+    session/                         # who is signed in: /me, the account orb and panel, sign-out
     chat/{stream.ts,sse.ts}          # follows one answer: fetch + SSE parser; reads it back when refused or dropped
   lib/                               # client-only helpers
     api-client.ts                    # typed fetch -> Axum /api/*, + auth URLs
+    errors.ts                        # ApiError -> what the UI says about it
+    backoff.ts                       # retry with exponential backoff and jitter
     format.ts
   types/
     api.ts                           # shared DTOs mirroring the Axum API
@@ -63,7 +65,7 @@ for any of them, you've drifted from the plan — the answer lives in Axum, not 
    ids we can't know then. Read them with `useSearchParams().get("id")` wrapped in `<Suspense>`
    (required for `useSearchParams` in export).
 5. **Client by default here — but keep pages thin.** Pages that read data or params are
-   `"use client"`. Static content (landing, login, layout) stays a Server Component so it's
+   `"use client"`. Static content (landing, layout) stays a Server Component so it's
    pre-rendered with no JS shipped. Push `"use client"` to the smallest island that needs it.
 6. **Deep-link/refresh recovery is the backend's job.** `trailingSlash: true` emits
    `route/index.html`; Axum's `ServeDir` falls back to `out/index.html` so a hard refresh on a

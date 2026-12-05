@@ -68,24 +68,27 @@ backend/
 │   ├── modules/
 │   │   ├── auth/           # GitHub OAuth, session management
 │   │   ├── installations/  # GitHub App installations, repo access
-│   │   ├── indexing/       # Repo cloning, Tree-sitter chunking, embedding, Qdrant storage
+│   │   ├── indexing/       # Tarball download, Tree-sitter chunking, embedding, Qdrant storage
 │   │   ├── chat/           # RAG pipeline, conversation management, Gemini calls
 │   │   └── webhooks/       # GitHub App webhook ingestion, event routing
 │   ├── shared_kernel/      # Primitives shared across all modules (no business logic)
-│   │   ├── mod.rs          # AppContext (the DI container)
+│   │   ├── mod.rs
 │   │   ├── domain_events.rs
 │   │   ├── error.rs        # AppError — framework-free, no axum types
 │   │   └── types.rs
 │   ├── infrastructure/     # Cross-cutting infra — machinery, not domain
 │   │   ├── config.rs       # AppConfig — the ONLY file that reads env vars
+│   │   ├── context.rs      # AppContext (the DI container) and each module's slice of it
 │   │   ├── db.rs           # Postgres pool
 │   │   ├── valkey.rs       # Valkey pool
 │   │   ├── event_bus.rs
+│   │   ├── github.rs       # the one GitHub REST API version every client sends
+│   │   ├── rate_limiter.rs # fixed-window counters in Valkey (ADR-007)
 │   │   └── http/           # HTTP composition layer (see §5.1)
 │   │       ├── mod.rs      # router(ctx) -> Router
 │   │       ├── error.rs    # impl IntoResponse for AppError
-│   │       ├── middleware/ # auth middleware, tracing, rate limiting
-│   │       └── routes/     # one file per module: thin adapters to api.rs
+│   │       ├── middleware/ # session middleware, rate limiting (spans come from #[instrument] on handlers)
+│   │       └── routes/     # one file per area: thin adapters to api.rs
 │   └── main.rs             # composition root: config → context → subscriptions → serve
 ├── migrations/             # sqlx migrations
 └── tests/
@@ -185,9 +188,11 @@ All inter-module and HTTP-layer communication goes through **Commands** and **Qu
 ```rust
 // In modules/indexing/api.rs
 pub struct IndexRepoCommand {
+    pub repository_id: RepositoryId,
     pub installation_id: InstallationId,
-    pub repo_full_name: String,
-    pub requester_user_id: UserId,
+    pub repo_full_name: RepoFullName,
+    pub branch: BranchChoice,
+    pub requested_by: Option<UserId>,
 }
 
 pub async fn handle_index_repo(
@@ -200,7 +205,7 @@ pub async fn handle_index_repo(
 ```rust
 // In modules/indexing/api.rs
 pub struct GetIndexStatusQuery {
-    pub repo_full_name: String,
+    pub repository_id: RepositoryId,
 }
 
 pub async fn handle_get_index_status(
@@ -257,9 +262,9 @@ let dest = if install.has_any { "/dashboard/" } else { INSTALL_URL };
 // (inside modules/auth/application/) let install = installations::...
 ```
 
-**Middleware follows the same rule.** The auth middleware lives in `infrastructure/http/middleware/`, not in `modules/auth/`. It calls `auth::api::handle_validate_session` like any other caller, which keeps axum types out of the `auth` module entirely.
+**Middleware follows the same rule.** The auth middleware lives in `infrastructure/http/middleware/`, not in `modules/auth/`. It calls `auth::api::handle_get_session` like any other caller, which keeps axum types out of the `auth` module entirely.
 
-`main.rs` stays thin: load config → build `AppContext` → register event subscriptions → `serve(http::router(ctx))`.
+`main.rs` stays thin: load config → build `AppContext` → register event subscriptions → start the indexing workers and sweep → `serve(http::router(ctx))`.
 
 ### 5.2 Middleware
 
@@ -359,22 +364,20 @@ hypotheticals:
 
 ### Event Flow Example
 ```text
-[HTTP Request: POST /repos/:name/index]
+[HTTP: POST /api/webhooks/github — installation.created]
         │
         ▼
-[IndexRepoCommand handler] — application logic
+[webhooks: verify signature, dedupe delivery] → installations::handle_sync_installation
+        │                                        (the one direct call, ADR-004)
+        ▼  publishes, once per newly visible repository
+[RepoInstalledEvent] → EventBus
         │
-        ▼  publishes
-[RepoQueuedForIndexingEvent] → EventBus
-        │
-        ├──▶ [IndexingModule: clones + chunks + embeds]
-        │           │ publishes
-        │           ▼
-        │    [RepoIndexedEvent] → EventBus
-        │           │
-        │           └──▶ (no listener yet — chat answers from whatever index is live)
-        │
-        └──▶ [WebhooksModule: logs the indexing job start]
+        └──▶ [indexing: on_repo_installed] → queues an IndexRepoCommand
+                    │
+                    ▼  a worker claims the job: tarball → chunks → embeddings → Qdrant
+             [RepoIndexedEvent] → EventBus
+                    │
+                    └──▶ (no listener yet — chat answers from whatever index is live)
 ```
 
 ### Rules
@@ -399,15 +402,17 @@ hypotheticals:
 
 The shared kernel is **not a utilities dumping ground**. It contains only:
 
-1. **Primitive types** — `UserId`, `InstallationId`, `RepoFullName`, `ConversationId` (newtype wrappers)
+1. **Primitive types** — ID newtypes such as `UserId`, `InstallationId`, `RepositoryId`, `RepoFullName`, `ConversationId`
 2. **The `DomainEvent` trait** — marker trait for all domain events
 3. **`AppError`** — unified error enum for all modules
-4. **`AppContext`** — the dependency container passed to all handlers
+
+`AppContext`, the dependency container passed to every handler, is not in the shared kernel:
+it holds pools and clients, so it lives in `infrastructure/context.rs`.
 
 ```rust
 // shared_kernel/types.rs
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct UserId(pub String);
+pub struct UserId(pub i64);
 
 #[derive(Debug, Clone)]
 pub struct RepoFullName(pub String);

@@ -14,10 +14,12 @@ A shared kernel is needed for primitive types and cross-cutting concerns. Withou
 
 The `shared_kernel/` module is strictly limited to:
 
-1. **Primitive ID types** (newtypes): `UserId`, `GitHubId`, `InstallationId`, `RepositoryId`, `RepoFullName`, `ConversationId`, `MessageId`, `CorrelationId`, `IndexJobId`
+1. **Primitive ID types** (newtypes): `UserId`, `GitHubId`, `SessionId`, `InstallationId`, `RepositoryId`, `RepoFullName`, `ConversationId`, `MessageId`, `CorrelationId`, `IndexJobId`
 2. **`DomainEvent` trait** — marker trait for all domain events
 3. **`AppError`** — unified error enum (variants added per module, not per module's internals)
-4. **`AppContext`** — the dependency injection container holding DB pool, event bus, config
+
+`AppContext`, the dependency container holding the pools, clients and event bus, is not
+here: it is machinery, and lives in `infrastructure/context.rs` (ARCHITECTURE.md §3).
 
 ## What is Explicitly Prohibited in Shared Kernel
 
@@ -29,7 +31,8 @@ The `shared_kernel/` module is strictly limited to:
 
 ## Enforcement
 
-Once architecture tests are added: `tests/architecture/shared_kernel_tests.rs` will assert that `shared_kernel/` has no imports from any `modules/` path.
+`tests/architecture.rs` rules 8 and 9 assert that `shared_kernel/` imports nothing from
+`modules/` and no framework crate.
 
 ## Rationale
 

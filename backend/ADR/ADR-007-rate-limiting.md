@@ -60,7 +60,7 @@ from `CurrentUser`, and because `refresh` degrades instead of rejecting.
 limit counter is neither: nothing queries it, nothing reacts to it, and it holds no state
 worth a domain event. Routing every limited request through a CQRS Command to increment
 an integer would be ADR-002 ceremony protecting nothing — and it would put the limiter
-*inside* one module while chat, indexing and the WebSocket ticket all need the same
+*inside* one module while login, chat, prompt routing and refresh all need the same
 counter. The split between `rate_limiter.rs` and the middleware follows §5.2's existing
 rule: a budget is not an HTTP concern, but turning a refusal into `429` is.
 

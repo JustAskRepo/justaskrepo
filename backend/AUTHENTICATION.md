@@ -92,7 +92,10 @@ the proxy and splits the origin.
 **Separation of concerns**
 
 - **PostgreSQL** — durable identity. Match key is the immutable `github_id`.
-- **Valkey** — ephemeral session state, keyed by session ID, TTL-expired.
+- **Valkey** — ephemeral session state, keyed by session ID, TTL-expired. It also holds
+  OAuth `state`, cached installation tokens (until shortly before GitHub expires them),
+  rate-limit counters, handled webhook delivery ids, and live indexing progress; none of
+  those is identity, and each is safe to lose.
 - **GitHub App** — user-to-server tokens for login, installation tokens for repos.
 - Losing Valkey logs everyone out (fail-closed) but loses no identity data.
 
@@ -110,7 +113,9 @@ outside `/api` is unreachable in development.
 | --- | --- |
 | `GET  /api/auth/github` | Start login — 302 to GitHub authorize URL |
 | `GET  /api/auth/github/callback` | OAuth callback — creates the session |
-| `POST /api/webhooks/github` | GitHub App webhooks (HMAC-verified, not cookie-authed) |
+| `POST /api/webhooks/github` | GitHub App webhooks (HMAC-verified, not cookie-authed; a repeated delivery id is skipped) |
+| `GET  /api/installations/setup` | The App's Setup URL: where GitHub sends someone after installing, signed in or not |
+| `GET  /api/health` | Liveness |
 
 **Authenticated (auth middleware runs first)**
 
@@ -119,7 +124,8 @@ outside `/api` is unreachable in development.
 | `POST /api/auth/logout` | Revoke the current session |
 | `POST /api/auth/logout/all` | Revoke every session for this user |
 | `GET  /api/me` | Authenticated profile, or `401` |
-| `GET  /api/repositories` | Repos visible to this user |
+| `GET  /api/installations/new` | 302 to the App's install page on GitHub |
+| `GET  /api/repositories` | Repos visible to this user; `?refresh=1` re-reads GitHub (6 a minute per user, then served as stored, ADR-007 §5) |
 | `GET  /api/repositories/{id}/status` | Index status |
 | `POST /api/repositories/{id}/index` | Enqueue indexing; optional `{ "branch" }` switches the indexed branch |
 | `PUT  /api/repositories/{id}/auto-reindex` | Turn automatic re-indexing on or off (`{ "enabled": bool }`) |
