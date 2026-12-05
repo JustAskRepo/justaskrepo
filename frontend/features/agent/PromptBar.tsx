@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { EMPTY_HISTORY, remember, step } from "@/features/agent/promptHistory";
 import type { RepoSummary } from "@/types/api";
 
 const MENTION = /@([\w.-]*)$/;
 
 /**
  * The one input. Enter sends, Shift+Enter breaks the line, `@` picks a
- * repository to focus on, and `/` anywhere on the page jumps back here.
+ * repository to focus on, and `/` anywhere on the page jumps back here. Up and
+ * Down walk through what was sent before, from the first and last line; Esc
+ * clears the box.
  */
 export default function PromptBar({
   repos,
@@ -24,6 +27,7 @@ export default function PromptBar({
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const history = useRef(EMPTY_HISTORY);
 
   const fragment = MENTION.exec(value)?.[1];
   const options =
@@ -62,8 +66,22 @@ export default function PromptBar({
 
   function send() {
     if (!value.trim()) return;
+    history.current = remember(history.current, value);
     onSubmit(value);
     update("");
+  }
+
+  /** Up on the first line, Down on the last: elsewhere they move the caret. */
+  function walk(e: React.KeyboardEvent<HTMLTextAreaElement>, direction: "older" | "newer") {
+    const el = e.currentTarget;
+    const caret = el.selectionStart;
+    const onEdge = direction === "older" ? !value.slice(0, caret).includes("\n") : !value.slice(caret).includes("\n");
+    if (!onEdge || el.selectionStart !== el.selectionEnd) return;
+    const next = step(history.current, direction, value);
+    if (!next) return;
+    e.preventDefault();
+    history.current = next.history;
+    update(next.value);
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -87,6 +105,13 @@ export default function PromptBar({
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       send();
+      return;
+    }
+    if (e.key === "ArrowUp") walk(e, "older");
+    else if (e.key === "ArrowDown") walk(e, "newer");
+    else if (e.key === "Escape" && value) {
+      history.current = { ...history.current, cursor: null, draft: "" };
+      update("");
     }
   }
 
