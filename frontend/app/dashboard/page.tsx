@@ -49,7 +49,7 @@ function Dashboard() {
       />
 
       <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-3xl px-6 py-8">
+        <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
           {turns.length === 0 ? (
             <Welcome repos={repos} error={error} onSuggest={submit} />
           ) : (
@@ -58,7 +58,7 @@ function Dashboard() {
         </div>
       </main>
 
-      <div className="mx-auto w-full max-w-3xl px-6 pb-6 pt-2">
+      <div className="mx-auto w-full max-w-3xl px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-6">
         <PromptBar
           repos={repos ?? []}
           contextRepoId={contextRepoId}

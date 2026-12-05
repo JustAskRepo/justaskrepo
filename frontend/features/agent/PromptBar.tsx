@@ -6,6 +6,13 @@ import type { RepoSummary } from "@/types/api";
 
 const MENTION = /@([\w.-]*)$/;
 
+const PROMPT_ID = "prompt";
+
+/** Puts the caret back in the prompt: after a confirmation, or a thread replaced under it. */
+export function focusPrompt() {
+  document.getElementById(PROMPT_ID)?.focus();
+}
+
 /**
  * The one input. Enter sends, Shift+Enter breaks the line, `@` picks a
  * repository to focus on, and `/` anywhere on the page jumps back here. Up and
@@ -55,6 +62,7 @@ export default function PromptBar({
     if (el) {
       el.style.height = "auto";
       el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+      el.style.overflowY = el.scrollHeight > 200 ? "auto" : "hidden";
     }
   }
 
@@ -157,6 +165,7 @@ export default function PromptBar({
           </span>
         )}
         <textarea
+          id={PROMPT_ID}
           ref={inputRef}
           rows={1}
           value={value}
@@ -166,8 +175,9 @@ export default function PromptBar({
           aria-label="Ask or tell JustAskRepo what to do"
           aria-controls={options.length > 0 ? "repo-picker" : undefined}
           aria-activedescendant={options.length > 0 ? `repo-option-${highlighted}` : undefined}
-          placeholder={context ? `Ask about ${context.name}…` : "Ask, index, add a repo… (@ to pick a repo)"}
-          className="w-full resize-none bg-transparent px-1 text-[15px] text-ink outline-none placeholder:text-faint"
+          aria-autocomplete="list"
+          placeholder={context ? `Ask about ${context.name}…` : "Ask or index… (@ picks a repo)"}
+          className="w-full resize-none overflow-y-hidden bg-transparent px-1 text-base text-ink outline-none placeholder:text-faint sm:text-[15px]"
         />
       </div>
     </div>

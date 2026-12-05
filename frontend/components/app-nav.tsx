@@ -19,7 +19,7 @@ export default function AppNav({
           <Logo />
         </Link>
         <div className="flex min-w-0 items-center gap-4">
-          <span className="hidden min-w-0 truncate sm:block">{status}</span>
+          <span className="min-w-0 truncate text-xs sm:text-sm">{status}</span>
           {account}
         </div>
       </div>

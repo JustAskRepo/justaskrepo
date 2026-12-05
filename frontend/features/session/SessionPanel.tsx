@@ -149,7 +149,7 @@ export default function SessionPanel({
   };
 
   return (
-    <div className="panel-in w-[20rem] overflow-hidden rounded-2xl border border-white/12 bg-bg-soft shadow-[0_30px_70px_-20px_rgba(0,0,0,0.95)]">
+    <div className="panel-in w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-white/12 bg-bg-soft shadow-[0_30px_70px_-20px_rgba(0,0,0,0.95)]">
       {/* ---------- identity ---------- */}
       <div className="flex items-center gap-3 bg-linear-to-b from-white/[0.07] to-transparent px-4 py-4">
         <IndexHalo repos={repos} size={48}>

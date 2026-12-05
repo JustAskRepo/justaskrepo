@@ -36,6 +36,7 @@ export default function Answer({
         target="_blank"
         rel="noopener noreferrer"
         title={`${c.repository}: ${c.path} lines ${c.start_line}–${c.end_line}`}
+        aria-label={`Source ${n}: ${c.path}, lines ${c.start_line} to ${c.end_line}`}
         className="mx-0.5 inline-flex h-[1.15rem] min-w-[1.15rem] items-center justify-center rounded-md bg-accent/15 px-1
           align-[0.15em] font-mono text-[10px] font-semibold text-accent-2 no-underline hover:bg-accent/30"
       >
