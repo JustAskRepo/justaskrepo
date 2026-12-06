@@ -187,17 +187,20 @@ fn hashed_vector(point: RetrievedPoint) -> Option<(String, Vec<f32>)> {
     }
 }
 
-/// Deletes every generation of a repository except `keep` — not only the one
-/// before it, so cleanup a previous job failed to finish is retried here.
+/// Deletes every generation of a repository except those in `keep` — not only
+/// the one before, so cleanup a previous job failed to finish is retried here.
 pub(in crate::modules::indexing) async fn delete_other_generations(
     qdrant: &Qdrant,
     collection: &str,
     repository_id: RepositoryId,
-    keep: IndexJobId,
+    keep: &[IndexJobId],
 ) -> Result<(), AppError> {
     let filter = Filter {
         must: vec![Condition::matches("repository_id", repository_id.0)],
-        must_not: vec![Condition::matches("job_id", keep.to_string())],
+        must_not: keep
+            .iter()
+            .map(|job| Condition::matches("job_id", job.to_string()))
+            .collect(),
         ..Default::default()
     };
     delete(qdrant, collection, filter).await
@@ -404,6 +407,48 @@ mod tests {
         // Cosine collections store vectors normalised: the direction survives.
         let seventh = found.get("hash-7").map(|v| cosine(v, &vector(7)));
         assert!(seventh.is_some_and(|c| c > 0.999_99), "{seventh:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Qdrant from docker-compose.dev.yml"]
+    async fn cleanup_keeps_every_generation_it_is_told_to() -> Result<(), AppError> {
+        let (qdrant, collection) = scratch_collection().await?;
+        let jobs: Vec<IndexJobId> = (0..3).map(|_| IndexJobId(Uuid::new_v4())).collect();
+        let only = chunk("src/a.rs", 1, 1);
+        for job_id in &jobs {
+            let generation = Generation {
+                job_id: *job_id,
+                repository_id: RepositoryId(1),
+                installation_id: InstallationId(1),
+                commit_sha: "abc".to_owned(),
+            };
+            let point = Embedded {
+                chunk: &only,
+                content_hash: "h",
+                vector: vec![1.0, 0.0, 0.0, 0.0],
+            };
+            upsert(&qdrant, &collection, &generation, vec![point]).await?;
+        }
+
+        let kept = &jobs[..2];
+        let cleaned = delete_other_generations(&qdrant, &collection, RepositoryId(1), kept).await;
+        let mut left = Vec::new();
+        for job_id in &jobs {
+            left.push(
+                vectors_by_hash(&qdrant, &collection, *job_id)
+                    .await
+                    .map(|v| v.len()),
+            );
+        }
+        qdrant
+            .delete_collection(&collection)
+            .await
+            .map_err(AppError::internal)?;
+        cleaned?;
+        let left: Vec<usize> = left.into_iter().collect::<Result<_, _>>()?;
+
+        assert_eq!(left, vec![1, 1, 0]);
         Ok(())
     }
 

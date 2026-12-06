@@ -537,6 +537,27 @@ pub(in crate::modules::indexing) async fn current_generations(
         .collect())
 }
 
+/// The repository's most recent failed job. Its generation, when one was kept,
+/// holds vectors the next job copies instead of embedding again.
+pub(in crate::modules::indexing) async fn latest_failed(
+    repository_id: RepositoryId,
+    db: &PgPool,
+) -> Result<Option<IndexJobId>, AppError> {
+    let id = sqlx::query_scalar!(
+        r#"
+        SELECT id FROM index_jobs
+        WHERE repository_id = $1 AND status = 'failed'
+        ORDER BY created_at DESC
+        LIMIT 1
+        "#,
+        repository_id.0
+    )
+    .fetch_optional(db)
+    .await
+    .map_err(AppError::internal)?;
+    Ok(id.map(IndexJobId))
+}
+
 /// A live index whose branch head is due a check, with what is needed to ask
 /// GitHub where that branch is now.
 pub(in crate::modules::indexing) struct HeadCheck {

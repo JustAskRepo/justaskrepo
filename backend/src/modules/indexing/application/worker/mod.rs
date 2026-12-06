@@ -88,7 +88,7 @@ async fn process(job: JobRecord, ctx: &AppContext) {
         Err(reason) => match job_repository::fail(job.lease(), reason, &ctx.db).await {
             Ok(true) => {
                 tracing::warn!(%reason, "index job failed");
-                discard(&job, ctx).await;
+                keep_for_reuse(&job, ctx).await;
                 ctx.events
                     .publish(IndexingFailedEvent::new(job.repository_id, Utc::now()))
                     .await;
@@ -111,6 +111,32 @@ async fn settle_lost(job: &JobRecord, ctx: &AppContext) {
         }
         Ok(_) => tracing::warn!("a newer attempt took over this job; leaving its vectors"),
         Err(error) => tracing::warn!(%error, "could not read the status of a lost job"),
+    }
+}
+
+/// A failed job's vectors are valid, being keyed by what was embedded, so they
+/// stay for the next job to copy. Older leftovers go: the next job copies from
+/// the live index and the latest failure only. Invisible to retrieval, and the
+/// next successful job deletes them all.
+async fn keep_for_reuse(job: &JobRecord, ctx: &AppContext) {
+    let indexing = &ctx.indexing;
+    let mut keep = vec![job.id];
+    match job_repository::current_generations(&[job.repository_id.0], &ctx.db).await {
+        Ok(live) => keep.extend(live.into_iter().map(|(_, live_job)| live_job)),
+        Err(error) => {
+            tracing::warn!(%error, "could not find the live index; leaving older vectors");
+            return;
+        }
+    }
+    if let Err(error) = vector_store::delete_other_generations(
+        &indexing.qdrant,
+        &indexing.collection,
+        job.repository_id,
+        &keep,
+    )
+    .await
+    {
+        tracing::warn!(%error, "could not delete older failed generations");
     }
 }
 

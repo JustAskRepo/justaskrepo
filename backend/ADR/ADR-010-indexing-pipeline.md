@@ -58,8 +58,12 @@ A re-index writes every chunk but embeds only the ones that changed:
 - **The hash:** each point stores a `content_hash`, SHA-256 over an embedding-scheme
   version, the model, the dimensions and the exact text embedded. That text is the path and
   the chunk, without line numbers; the lines stay in the payload for citations.
-- **The lookup:** before embedding, the job reads the live generation's vectors by hash,
-  once, in pages of 512.
+- **The lookup:** before embedding, the job reads vectors by hash, once, in pages of 512:
+  the live generation's, and the latest failed job's.
+- **A failed job keeps its vectors.** They are valid whatever stopped the job, since the
+  hash names what was embedded. Only the newest failure's are kept, and the next successful
+  job deletes them. A cancelled job's are discarded. A repository larger than one day's
+  embedding quota therefore finishes over several days instead of never.
 - **The copy:** a chunk whose hash is there gets that vector. The rest are embedded in
   batches of at most 100 inputs and `GEMINI_EMBEDDING_BATCH_TOKENS` estimated tokens
   (default 20,000).
@@ -266,9 +270,12 @@ cost only what changed, but that is still a cost the user should choose.
   attempt it replaced.
 - **Positive:** Re-indexing an unchanged repository makes no embedding calls, and an edit
   re-embeds only the chunks it touched.
-- **Negative:** A job holds the live generation's vectors in memory while it runs. That is
-  about 46 MB at the 15,000-chunk limit with 768 dimensions (15,000 × 768 × 4 bytes), and
-  grows with either setting.
+- **Negative:** A job holds the live generation's vectors in memory while it runs, and a
+  failed job's too. Merged by hash, that is about 46 MB at the 15,000-chunk limit with 768
+  dimensions (15,000 × 768 × 4 bytes) when the two mostly overlap, and up to twice that when
+  they don't. It grows with either setting.
+- **Negative:** A repository that keeps failing keeps one partial generation in Qdrant until
+  a job succeeds.
 - **Negative:** Qdrant normalises vectors in a cosine collection, so a copied vector is the
   normalised form of the one Gemini returned. Cosine search ranks them the same.
 - **Negative:** Changing the model, the dimensions or the shape of the embedded text makes

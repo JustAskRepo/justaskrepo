@@ -236,7 +236,7 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
         &indexing.qdrant,
         &indexing.collection,
         job.repository_id,
-        job.id,
+        &[job.id],
     )
     .await
     {
@@ -253,26 +253,35 @@ pub(super) async fn run(job: &JobRecord, ctx: &AppContext) -> Result<Outcome, Fa
     })
 }
 
-/// The live index's vectors by content hash. Empty when there is no live
-/// index or it cannot be read; every chunk is then embedded, which costs
-/// quota but is never wrong.
+/// Vectors already paid for, by content hash: the live index's, and what the
+/// last failed job embedded before it stopped, so a repository larger than a
+/// day's quota still finishes over several days. Whatever cannot be read is
+/// embedded again, which costs quota but is never wrong.
 async fn known_vectors(job: &JobRecord, ctx: &AppContext) -> HashMap<String, Vec<f32>> {
-    let live = match job_repository::current_generations(&[job.repository_id.0], &ctx.db).await {
-        Ok(live) => live,
-        Err(error) => {
-            tracing::warn!(%error, "could not find the live index; embedding every chunk");
-            return HashMap::new();
-        }
-    };
-    let Some((_, live_job)) = live.into_iter().next() else {
-        return HashMap::new();
-    };
-    vector_store::vectors_by_hash(&ctx.indexing.qdrant, &ctx.indexing.collection, live_job)
+    let live = job_repository::current_generations(&[job.repository_id.0], &ctx.db)
         .await
-        .unwrap_or_else(|error| {
-            tracing::warn!(%error, "could not read the live index; embedding every chunk");
-            HashMap::new()
-        })
+        .map(|live| live.into_iter().next().map(|(_, live_job)| live_job));
+    let failed = job_repository::latest_failed(job.repository_id, &ctx.db).await;
+    let mut known = HashMap::new();
+    for source in [live, failed] {
+        let source = match source {
+            Ok(Some(source)) => source,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!(%error, "could not find earlier vectors; embedding their chunks");
+                continue;
+            }
+        };
+        match vector_store::vectors_by_hash(&ctx.indexing.qdrant, &ctx.indexing.collection, source)
+            .await
+        {
+            Ok(vectors) => known.extend(vectors),
+            Err(error) => {
+                tracing::warn!(%error, "could not read earlier vectors; embedding their chunks")
+            }
+        }
+    }
+    known
 }
 
 /// `false` when the lease is gone.
