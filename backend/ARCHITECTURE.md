@@ -1,6 +1,6 @@
 # JustAskRepo — Architecture Documentation
 
-> **Last Updated:** 2026-08-01  
+> **Last Updated:** 2026-09-06  
 > **Status:** Active  
 > **Architect:** Arya Sharma
 
@@ -23,7 +23,7 @@ The system ships as **one binary serving one origin**. This is architecturally s
 **Consequences for the backend:**
 
 | Because | The backend |
-|---|---|
+| --- | --- |
 | UI and API share an origin | needs **no CORS layer** — adding one would only widen surface area |
 | The browser calls Axum directly | is the **only** place auth decisions happen; there is no server-side layer in front of it |
 | `/` serves static files | must mount every route under `/api` — an unprefixed route is unreachable through the dev proxy |
@@ -62,30 +62,33 @@ Modules do **not** share:
 
 ## 3. System Modules
 
-```
+```text
 backend/
 ├── src/
 │   ├── modules/
 │   │   ├── auth/           # GitHub OAuth, session management
 │   │   ├── installations/  # GitHub App installations, repo access
-│   │   ├── indexing/       # Repo cloning, Tree-sitter chunking, embedding, Qdrant storage
+│   │   ├── indexing/       # Tarball download, Tree-sitter chunking, embedding, Qdrant storage
 │   │   ├── chat/           # RAG pipeline, conversation management, Gemini calls
 │   │   └── webhooks/       # GitHub App webhook ingestion, event routing
 │   ├── shared_kernel/      # Primitives shared across all modules (no business logic)
-│   │   ├── mod.rs          # AppContext (the DI container)
+│   │   ├── mod.rs
 │   │   ├── domain_events.rs
 │   │   ├── error.rs        # AppError — framework-free, no axum types
 │   │   └── types.rs
 │   ├── infrastructure/     # Cross-cutting infra — machinery, not domain
 │   │   ├── config.rs       # AppConfig — the ONLY file that reads env vars
+│   │   ├── context.rs      # AppContext (the DI container) and each module's slice of it
 │   │   ├── db.rs           # Postgres pool
 │   │   ├── valkey.rs       # Valkey pool
 │   │   ├── event_bus.rs
+│   │   ├── github.rs       # the one GitHub REST API version every client sends
+│   │   ├── rate_limiter.rs # fixed-window counters in Valkey (ADR-007)
 │   │   └── http/           # HTTP composition layer (see §5.1)
 │   │       ├── mod.rs      # router(ctx) -> Router
 │   │       ├── error.rs    # impl IntoResponse for AppError
-│   │       ├── middleware/ # auth middleware, tracing, rate limiting
-│   │       └── routes/     # one file per module: thin adapters to api.rs
+│   │       ├── middleware/ # session middleware, rate limiting (spans come from #[instrument] on handlers)
+│   │       └── routes/     # one file per area: thin adapters to api.rs
 │   └── main.rs             # composition root: config → context → subscriptions → serve
 ├── migrations/             # sqlx migrations
 └── tests/
@@ -102,12 +105,47 @@ Neither is a home for `utils`. Anything that fits neither belongs inside a modul
 ### Module Responsibilities
 
 | Module | Owns | Emits Events | Listens To |
-|---|---|---|---|
-| `auth` | User identity, sessions, GitHub tokens | `UserAuthenticatedEvent`, `UserSessionsRevokedEvent` | `RepoUninstalledEvent` (revoke sessions on uninstall) |
-| `installations` | GitHub App installations, repo allowlist | `RepoInstalledEvent`, `RepoUninstalledEvent` | `UserAuthenticatedEvent` |
-| `indexing` | Clone queue, chunks, embeddings, Qdrant collections | `RepoIndexedEvent`, `IndexingFailedEvent` | `RepoInstalledEvent` |
-| `chat` | Conversations, messages, RAG context assembly | `ConversationCreatedEvent` | `RepoIndexedEvent` |
-| `webhooks` | Raw webhook parsing, signature verification | — | — (routes to other modules) |
+| --- | --- | --- | --- |
+| `auth` | User identity, sessions, GitHub tokens | `UserAuthenticatedEvent`, `UserSessionsRevokedEvent` | `RepoUninstalledEvent` (revoke sessions on uninstall); called by `webhooks` when a user revokes the App's authorization |
+| `installations` | GitHub App installations, per-user repository access, installation tokens | `RepoInstalledEvent`, `RepoUninstalledEvent`, `InstallationRemovedEvent`, `InstallationRepoRemovedEvent`, `RepoAccessRevokedEvent` (ADR-009 §6) | — (called by the composition root, ADR-009) |
+| `indexing` | Index jobs, live index per repository and the branch head it is measured against, chunks and vectors in Qdrant (ADR-010) | `RepoIndexedEvent`, `IndexingFailedEvent` | `RepoInstalledEvent` (queue a job), `InstallationRemovedEvent` and `InstallationRepoRemovedEvent` (purge) |
+| `chat` | Conversations, messages, prompt assembly, Gemini generation (ADR-011), prompt routing (ADR-012) | `ConversationCreatedEvent` | `InstallationRemovedEvent`, `InstallationRepoRemovedEvent`, `RepoAccessRevokedEvent` (delete the conversations each names) |
+| `webhooks` | Raw webhook parsing, HMAC verification, dedupe by delivery id (Valkey, 3 days), dispatch | — | — (routes to other modules, ADR-004) |
+
+> This table is the design, not the build state. `auth` is complete and emits both of its
+> events. `installations` serves the install link, reconciles a user's grants at login,
+> answers the post-login redirect, backs `GET /api/repositories`, mints installation tokens
+> for repository I/O, and now publishes both of its events from the webhook path.
+> `webhooks` exists and dispatches the `installation`, `installation_repositories` and
+> `repository` families (a re-sync), `github_app_authorization.revoked` to `auth`, and
+> `push` to `indexing`'s `RecordBranchHeadCommand`. A delivery id it has handled is
+> acknowledged and skipped; one that failed is forgotten so it can be redelivered by hand
+> from the App's settings, since GitHub does not redeliver on its own. `indexing` runs jobs end to end — tarball fetch, Tree-sitter chunking, Gemini
+> embeddings, Qdrant — from in-process workers (ADR-010), and answers `SearchCodeQuery`.
+> `chat` stores conversations and streams grounded answers over SSE; the stream route
+> composes `chat`, `installations` and `indexing` (ADR-011). `indexing` marks an index
+> `stale` when its branch has moved on, and re-indexes it on its own where that was turned
+> on (ADR-010 §6). `POST /api/chat/intents` turns a prompt
+> into an intent the client acts on (ADR-012). Nothing subscribes to
+> `ConversationCreatedEvent` yet.
+>
+> Two consequences worth naming. `GetInstallationTokenQuery` is the one handler with no
+> route behind it — `indexing`'s worker calls it to read repositories. And `GET
+> /api/repositories` is the first place §5.1's assembly rule bites: the row it returns mixes
+> `installations`' data with `indexing`'s, zipped by repository id in the route handler. That route also refreshes before it reads —
+> two calls into one module, which a route may do and a module may not.
+>
+> **The bus carries seven subscriptions.**
+>
+> - **`auth`** listens for `RepoUninstalledEvent` and revokes that user's sessions. This
+>   closes the uninstall-leaves-sessions-alive gap in `AUTHENTICATION.md`.
+> - **`indexing`** queues a job on `RepoInstalledEvent`. It purges indexes on
+>   `InstallationRemovedEvent` and `InstallationRepoRemovedEvent`.
+> - **`chat`** deletes the conversations named by `InstallationRemovedEvent`,
+>   `InstallationRepoRemovedEvent` and `RepoAccessRevokedEvent`.
+>
+> `installations`' and `webhooks`' **Listens To** columns are empty permanently, by ADR-009
+> and ADR-004 respectively. See §6.
 
 ---
 
@@ -115,7 +153,7 @@ Neither is a home for `utils`. Anything that fits neither belongs inside a modul
 
 Every module **must** follow this exact layer structure. There are no exceptions — even thin modules like `auth` use all layers (see ADR-003).
 
-```
+```text
 modules/<name>/
 ├── mod.rs              # Public re-exports ONLY. This is the module boundary.
 ├── api.rs              # Command/Query handlers — the ONLY public API surface
@@ -150,9 +188,11 @@ All inter-module and HTTP-layer communication goes through **Commands** and **Qu
 ```rust
 // In modules/indexing/api.rs
 pub struct IndexRepoCommand {
+    pub repository_id: RepositoryId,
     pub installation_id: InstallationId,
-    pub repo_full_name: String,
-    pub requester_user_id: UserId,
+    pub repo_full_name: RepoFullName,
+    pub branch: BranchChoice,
+    pub requested_by: Option<UserId>,
 }
 
 pub async fn handle_index_repo(
@@ -165,7 +205,7 @@ pub async fn handle_index_repo(
 ```rust
 // In modules/indexing/api.rs
 pub struct GetIndexStatusQuery {
-    pub repo_full_name: String,
+    pub repository_id: RepositoryId,
 }
 
 pub async fn handle_get_index_status(
@@ -190,15 +230,21 @@ A route handler is a thin adapter with exactly four jobs:
 
 ```rust
 // infrastructure/http/routes/auth.rs
-async fn logout(
+pub async fn logout(
     State(ctx): State<AppContext>,
-    session: SessionContext,          // 1. extract (middleware already validated)
-) -> Result<StatusCode, AppError> {
-    handle_logout(                    // 2. build the Command, 3. call api.rs
-        LogoutCommand { session_id: session.id },
+    jar: CookieJar,
+    user: CurrentUser,                       // 1. extract (middleware validated it)
+) -> Result<(CookieJar, StatusCode), AppError> {
+    handle_revoke_session(                   // 2. build the Command, 3. call api.rs
+        RevokeSessionCommand {
+            session_id: user.session_id,
+            user_id: user.user_id,
+        },
         &ctx,
-    ).await?;
-    Ok(StatusCode::NO_CONTENT)        // 4. map to a response
+    )
+    .await?;
+
+    Ok((jar.add(removal_cookie(&ctx.auth)), StatusCode::NO_CONTENT))  // 4. respond
 }
 ```
 
@@ -216,9 +262,52 @@ let dest = if install.has_any { "/dashboard/" } else { INSTALL_URL };
 // (inside modules/auth/application/) let install = installations::...
 ```
 
-**Middleware follows the same rule.** The auth middleware lives in `infrastructure/http/middleware/`, not in `modules/auth/`. It calls `auth::api::handle_validate_session` like any other caller, which keeps axum types out of the `auth` module entirely.
+**Middleware follows the same rule.** The auth middleware lives in `infrastructure/http/middleware/`, not in `modules/auth/`. It calls `auth::api::handle_get_session` like any other caller, which keeps axum types out of the `auth` module entirely.
 
-`main.rs` stays thin: load config → build `AppContext` → register event subscriptions → `serve(http::router(ctx))`.
+`main.rs` stays thin: load config → build `AppContext` → register event subscriptions → start the indexing workers and sweep → `serve(http::router(ctx))`.
+
+### 5.2 Middleware
+
+There are two middleware layers today, `require_session` (below) and `rate_limit` (§5.3). `require_session` does two things before a protected route runs — reject cross-origin writes, then turn the session cookie into a `CurrentUser` request extension — and it lives in `infrastructure/http/middleware/` for the same reason routes do: both are HTTP concerns, and the module they lean on must not learn what axum is. It calls `auth::api::handle_get_session` like any other caller.
+
+**Origin verification on mutating methods.** `SameSite=Lax` withholds the session cookie from cross-site sub-resource requests, but still sends it on a top-level cross-site *navigation* — which is always a GET. The unsafe methods are the remaining gap, and the `Origin` header closes it: a browser sets that header itself on every unsafe request and page script cannot forge it, so an origin that is ours is proof the request came from our own page.
+
+```rust
+// infrastructure/http/middleware/require_session.rs
+verify_origin(request.method(), request.headers(), &ctx.public_origin)?;
+```
+
+On `POST`/`PUT`/`PATCH`/`DELETE` the header must be present and equal to the origin derived from `PUBLIC_URL`, or the request is `403` — checked before the Valkey lookup, so a forged request costs nothing. A missing `Origin` on an unsafe method is a rejection, not a pass; that denies a non-browser client the ability to mutate with a session cookie alone, which is the intent.
+
+**The check sits inside the session layer, not on the router.** That placement is the decision, not an implementation detail:
+
+- Cookie authentication is what makes CSRF possible in the first place. A route that authenticates some other way has nothing to defend here.
+- `POST /api/webhooks/github` is public, cross-origin by nature, carries no cookie, and is HMAC-verified. An `Origin` check on it would only break it.
+
+The expected origin is **derived** from `PUBLIC_URL` in `config.rs`, never configured on its own. A second variable holding the same fact is a second thing to get out of sync, and out of sync here fails silently in both directions — locking out the real UI, or admitting a stranger.
+
+### 5.3 Rate Limiting
+
+A budget is not an HTTP concern; turning a refusal into a `429` is. So the limiter is split the same way §5.2 splits everything else:
+
+- `infrastructure/rate_limiter.rs` — a fixed-window counter in Valkey, beside `db.rs` and `valkey.rs`. `INCR`, `EXPIRE … NX`, `TTL`, pipelined in one `MULTI`.
+- `infrastructure/http/middleware/rate_limit.rs` — resolves the caller, spends one unit, returns `AppError::RateLimited`. It knows no status codes; `http/error.rs` maps that variant to `429` and attaches `Retry-After`.
+
+It is deliberately **not** a module. A module owns data and enforces rules about it; a counter is neither, nothing queries it, and putting it inside `auth` would strand it there when chat and indexing want the same thing (ADR-007).
+
+```rust
+// infrastructure/http/mod.rs — one line per limited route group
+let auth = routes::auth::routes().route_layer(from_fn_with_state(
+    middleware::RateLimitState::new(ctx.clone(), ctx.rate_limits.auth),
+    middleware::rate_limit,
+));
+```
+
+The policy travels *inside* the layer's state rather than being read from `AppContext` at request time, which is what lets the same middleware be mounted more than once with a different budget each time. Adding a budget is a field on `RateLimits` and a `route_layer` line — no second middleware.
+
+**It fails open.** `rate_limiter::check` returns a `RateLimitDecision`, never a `Result`: it is structurally incapable of denying service because of its own failure. A limiter that takes the app down with Valkey has become the outage it exists to prevent, and the exposure is nil regardless — sessions live in Valkey too, so a Valkey outage already means nobody can log in.
+
+**The subject is a trusted-proxy-aware address** (`infrastructure/http/client_ip.rs`). `X-Forwarded-For` is client-writable, so keying on it naively is not a weak limiter but no limiter at all — the caller rotates the header and never spends a budget. `TRUSTED_PROXY_HOPS` says how many proxies really sit in front, and the resolver steps that many entries back from the socket peer; anything further left is an unverifiable claim. It defaults to `0` (ignore the header) because over-trusting is the only genuinely unsafe direction. The login callback records the same value as its audit `ip`.
 
 ---
 
@@ -230,40 +319,79 @@ Modules communicate **asynchronously via domain events** for all state changes. 
 ```rust
 // infrastructure/event_bus.rs
 pub struct EventBus {
-    // tokio broadcast channel per event type
+    // one tokio broadcast channel per event type, keyed by TypeId
 }
 
 impl EventBus {
-    pub async fn publish<E: DomainEvent>(&self, event: E) -> Result<()>
-    pub fn subscribe<E: DomainEvent>(&self) -> EventReceiver<E>
+    pub async fn publish<E: DomainEvent>(&self, event: E)
+    pub async fn subscribe<E, F, Fut>(&self, handler: F) -> JoinHandle<()>
 }
 ```
 
+Three properties of that signature are deliberate, and each rules out an obvious alternative:
+
+**One channel per event type, not one channel carrying every type.** A single shared
+channel would have to erase the type behind `dyn DomainEvent`, and it cannot: `Clone` requires
+`Sized`, so a trait inheriting from it is never object-safe. The per-type map is therefore
+forced by the trait — and it pays for itself, because a slow listener can only fall behind on
+its own channel and never starves another module's events.
+
+**`publish` returns nothing.** Sending to zero listeners is the *normal* state of a young
+system — `auth` publishes `UserAuthenticatedEvent` today with nothing listening, and will keep
+doing so until `installations` exists to hear it. A `Result` would make every command handler decide what to do about "nobody is
+listening" when the honest answer is nothing, and a login must never fail because a downstream
+module has not been written yet. It stays `async` regardless, so that the day this becomes a
+broker call, every caller already has the `.await`.
+
+**`subscribe` takes the handler rather than handing back a receiver.** The listener loop — lag
+accounting, handler errors, handler panics, clean exit on shutdown — is written once in
+`event_bus.rs` instead of once per module, where five copies would drift. Each module's
+`api.rs` exposes `pub async fn subscribe(ctx) -> Vec<JoinHandle<()>>`; `main.rs` collects the
+handles and awaits them after the server stops.
+
+### What the Bus Guarantees
+
+Delivery is **at-most-once and in-memory**. These are properties to design against, not
+hypotheticals:
+
+| Property | Consequence |
+| --- | --- |
+| A crash loses unhandled events | The state change landed, the announcement did not. For uninstall→revoke this has a security consequence: the App is gone and the sessions survive. GitHub re-delivers webhooks, which usually covers it; the durable fix is an outbox (ADR-004) |
+| Ordering holds per channel, not across them | Listeners are independent tasks. Logic that genuinely needs "B only after A" belongs inside one module, not across the bus |
+| A slow listener loses events, loudly | The channel overwrites its oldest entries and tells the listener how many it missed. Logged at `error!` with the count; the listener never stops, because a subscription that quits on lag turns a hiccup into a permanent outage |
+| A panicking handler does not kill its listener | Each handler runs in its own task, so the failure ends that invocation and nothing else |
+| Handlers must be idempotent | Not yet strictly required — in-memory delivery is at-most-once — but the outbox upgrade makes it at-*least*-once. `RevokeAllSessionsCommand` was already built so that revoking zero sessions is success, which is what makes handling that event twice harmless |
+
 ### Event Flow Example
-```
-[HTTP Request: POST /repos/:name/index]
+```text
+[HTTP: POST /api/webhooks/github — installation.created]
         │
         ▼
-[IndexRepoCommand handler] — application logic
+[webhooks: verify signature, dedupe delivery] → installations::handle_sync_installation
+        │                                        (the one direct call, ADR-004)
+        ▼  publishes, once per newly visible repository
+[RepoInstalledEvent] → EventBus
         │
-        ▼  publishes
-[RepoQueuedForIndexingEvent] → EventBus
-        │
-        ├──▶ [IndexingModule: clones + chunks + embeds]
-        │           │ publishes
-        │           ▼
-        │    [RepoIndexedEvent] → EventBus
-        │           │
-        │           └──▶ [ChatModule: creates default conversation]
-        │
-        └──▶ [WebhooksModule: logs the indexing job start]
+        └──▶ [indexing: on_repo_installed] → queues an IndexRepoCommand
+                    │
+                    ▼  a worker claims the job: tarball → chunks → embeddings → Qdrant
+             [RepoIndexedEvent] → EventBus
+                    │
+                    └──▶ (no listener yet — chat answers from whatever index is live)
 ```
 
 ### Rules
 - State changes ALWAYS emit an event, never call another module directly
 - Event handlers are registered at startup in `main.rs`
 - Events are plain Rust structs deriving `Clone + Debug + Serialize`
-- Events live in `modules/<name>/domain/events.rs`
+- Events live in `modules/<name>/domain/events.rs` **and are re-exported from `api.rs`** — an
+  event is part of a module's public contract, so changing its fields is a breaking change in
+  exactly the way changing a Command's fields is
+- Every event carries `occurred_at` and a `CorrelationId`; the listener loop puts the
+  correlation ID on the handler's tracing span, which is what makes an async reaction
+  traceable back to the request that caused it
+- Events carry IDs and nothing else a subscriber could fetch with a Query — and never a
+  `SessionId`, which is a bearer credential
 - The `shared_kernel/domain_events.rs` defines the `DomainEvent` trait
 
 > See ADR-004 for the full decision record.
@@ -274,15 +402,17 @@ impl EventBus {
 
 The shared kernel is **not a utilities dumping ground**. It contains only:
 
-1. **Primitive types** — `UserId`, `InstallationId`, `RepoFullName`, `ConversationId` (newtype wrappers)
+1. **Primitive types** — ID newtypes such as `UserId`, `InstallationId`, `RepositoryId`, `RepoFullName`, `ConversationId`
 2. **The `DomainEvent` trait** — marker trait for all domain events
 3. **`AppError`** — unified error enum for all modules
-4. **`AppContext`** — the dependency container passed to all handlers
+
+`AppContext`, the dependency container passed to every handler, is not in the shared kernel:
+it holds pools and clients, so it lives in `infrastructure/context.rs`.
 
 ```rust
 // shared_kernel/types.rs
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct UserId(pub String);
+pub struct UserId(pub i64);
 
 #[derive(Debug, Clone)]
 pub struct RepoFullName(pub String);
@@ -300,7 +430,7 @@ Every module returns `AppError`, but only the HTTP layer knows what an HTTP stat
 
 ```rust
 // shared_kernel/error.rs — framework-free, thiserror
-pub enum AppError { NotFound { .. }, Unauthorized, Forbidden, Validation(..), Conflict(..), Internal(..) }
+pub enum AppError { NotFound { .. }, Unauthorized, Forbidden, Validation(..), Conflict(..), RateLimited { .. }, Unavailable { .. }, Internal(..) }
 
 // infrastructure/http/error.rs — the ONE place that maps errors to HTTP
 impl IntoResponse for AppError { .. }
@@ -326,7 +456,7 @@ Enforcement happens at three layers (defense in depth):
 Run with `cargo test --test architecture`. Fails CI if violated. These are **source-text tests** — they walk `src/` and assert on what the files contain. They need no compilation of the code under test and no test fixtures, which is why they can exist before the modules do.
 
 | # | Rule | Detection |
-|---|---|---|
+| --- | --- | --- |
 | 1 | No module imports another module's non-`api` path | `use crate::modules::X::{domain,application,infrastructure}` outside module `X` |
 | 2 | `domain/` does not depend on `infrastructure/` | `use ...infrastructure` inside any `domain/` file |
 | 3 | `domain/` is pure — no I/O, no async | `async fn`, `sqlx`, `reqwest` in `domain/` |
@@ -355,13 +485,19 @@ Run with `cargo test --test architecture`. Fails CI if violated. These are **sou
 ## 9. Architecture Decision Log
 
 | ADR | Title | Status |
-|---|---|---|
+| --- | --- | --- |
 | [ADR-001](ADR/ADR-001-modular-monolith.md) | Modular Monolith over Microservices | Accepted |
 | [ADR-002](ADR/ADR-002-cqrs-module-api.md) | CQRS-Style Module API (Commands & Queries) | Accepted |
 | [ADR-003](ADR/ADR-003-full-layers-every-module.md) | Full Layered Structure for Every Module | Accepted |
 | [ADR-004](ADR/ADR-004-event-bus-integration.md) | In-Memory Event Bus as Default Integration Style | Accepted |
 | [ADR-005](ADR/ADR-005-architecture-enforcement.md) | Three-Layer Architecture Enforcement Strategy | Accepted |
 | [ADR-006](ADR/ADR-006-shared-kernel-scope.md) | Shared Kernel Scope Restrictions | Accepted |
+| [ADR-007](ADR/ADR-007-rate-limiting.md) | Rate Limiting as an HTTP Layer over a Valkey Counter | Accepted |
+| [ADR-008](ADR/ADR-008-session-authentication.md) | Opaque Valkey Sessions for GitHub App Authentication | Accepted |
+| [ADR-009](ADR/ADR-009-installation-authorization.md) | Repository Authorization from Login-Time Reconciliation | Accepted |
+| [ADR-010](ADR/ADR-010-indexing-pipeline.md) | Indexing Jobs in Postgres, Tarball Fetch, Generation-Swapped Vectors | Accepted |
+| [ADR-011](ADR/ADR-011-chat-retrieval-and-streaming.md) | Chat Retrieval Composed at the Route, Detached Generation, Uninstall Purge | Accepted |
+| [ADR-012](ADR/ADR-012-prompt-routing.md) | Prompt Routing by Gemini Function Calling, Acted On by the Client | Accepted |
 
 ---
 

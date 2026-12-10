@@ -27,7 +27,7 @@ Before requesting review, verify ALL of the following:
 - [ ] Only new primitive ID types or cross-cutting concerns added to `shared_kernel/`
 
 ### ADR
-- [ ] If this adds a new module → new ADR created in `backend/ADR/`
+- [ ] If this adds a new module → added to `backend/ARCHITECTURE.md`'s module table; an ADR only if it embodies a non-obvious decision (ADR-005 Layer 3)
 - [ ] If this changes a module's public `api.rs` surface → existing ADR updated
 - [ ] If this changes an architectural pattern → `backend/ARCHITECTURE.md` updated
 

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE repository_index\n        SET head_checked_at = CASE\n                WHEN head_sha = $3 THEN head_checked_at\n                WHEN head_sha = $2 THEN now()\n                ELSE NULL\n            END,\n            head_moved_at = CASE\n                WHEN head_sha IS DISTINCT FROM $3 THEN now()\n                ELSE head_moved_at\n            END,\n            stale_since = CASE\n                WHEN commit_sha = $3 THEN NULL\n                ELSE COALESCE(stale_since, now())\n            END,\n            head_sha = $3\n        WHERE repository_id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e6b65a6ed05a32aec93f02744cf17eb6733a9b40242382c570db5d2c807afc66"
+}

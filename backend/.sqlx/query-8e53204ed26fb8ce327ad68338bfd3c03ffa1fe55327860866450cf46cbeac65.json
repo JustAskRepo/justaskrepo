@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE repository_index\n        SET head_moved_at = CASE\n                WHEN head_sha IS DISTINCT FROM $2 THEN now()\n                ELSE head_moved_at\n            END,\n            stale_since = CASE\n                WHEN commit_sha = $2 THEN NULL\n                ELSE COALESCE(stale_since, now())\n            END,\n            head_sha = $2,\n            head_checked_at = now()\n        WHERE repository_id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8e53204ed26fb8ce327ad68338bfd3c03ffa1fe55327860866450cf46cbeac65"
+}

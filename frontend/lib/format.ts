@@ -20,3 +20,16 @@ export function timeAgo(iso: string | null): string {
 export function shortSha(sha: string | null): string {
   return sha ? sha.slice(0, 7) : "—";
 }
+
+/** GitHub link to the exact lines a citation points at, at its commit. */
+export function blobUrl(c: {
+  repository: string;
+  commit_sha: string;
+  path: string;
+  start_line: number;
+  end_line: number;
+}): string {
+  const path = c.path.split("/").map(encodeURIComponent).join("/");
+  const lines = c.start_line === c.end_line ? `L${c.start_line}` : `L${c.start_line}-L${c.end_line}`;
+  return `https://github.com/${c.repository}/blob/${c.commit_sha}/${path}#${lines}`;
+}

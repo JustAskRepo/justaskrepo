@@ -8,22 +8,24 @@
 > **directly**, same-origin, under `/api/*`. This structure MUST be maintained.
 > The `@/*` import alias maps to the `frontend/` root (see `tsconfig.json`).
 
-```
+```text
 frontend/
   next.config.ts                     # output:'export', images.unoptimized, trailingSlash
+  vitest.config.mts                  # `npm test`: unit tests for pure logic, as *.test.ts beside the code
   app/
     layout.tsx                       # root layout (static)
-    page.tsx                         # marketing landing ("/") — static
-    (auth)/login/page.tsx            # GitHub OAuth entry — static
-    dashboard/page.tsx               # "use client": fetches + lists repos
-    repos/page.tsx                   # "use client": repo detail, reads ?id=
-    repos/chat/page.tsx              # "use client": chat island, reads ?id=
-  components/                        # dumb, reusable presentational components
+    page.tsx                         # marketing landing ("/") — static; sign-in starts here
+    dashboard/page.tsx               # "use client": the app — one conversation (Axum's post-login redirect)
+  components/                        # dumb, reusable presentational components (markdown.tsx renders answers)
   features/                          # feature-scoped UI + logic
-    repos/{RepoList,RepoStatusBadge,IndexButton}.tsx
-    chat/{ChatWindow.tsx,useChatSocket.ts}
+    agent/                           # thread, prompt bar, reply blocks, intent → action (thread.ts: the pure reducer)
+    repos/{useRepos.ts,status.ts,progress.ts,RepoStatusBadge.tsx}  # list, and live job progress while indexing
+    session/                         # who is signed in: /me, the account orb and panel, sign-out
+    chat/{stream.ts,sse.ts}          # follows one answer: fetch + SSE parser; reads it back when refused or dropped
   lib/                               # client-only helpers
-    api-client.ts                    # typed fetch -> Axum /api/*, + auth/ws URLs
+    api-client.ts                    # typed fetch -> Axum /api/*, + auth URLs
+    errors.ts                        # ApiError -> what the UI says about it
+    backoff.ts                       # retry with exponential backoff and jitter
     format.ts
   types/
     api.ts                           # shared DTOs mirroring the Axum API
@@ -44,8 +46,10 @@ for any of them, you've drifted from the plan — the answer lives in Axum, not 
 
 1. **Browser → Axum directly.** All data access goes through `lib/api-client.ts`, which hits
    relative `/api/*` on the same origin with `credentials: "include"`. No API base URL env var —
-   same-origin relative paths are frozen-safe and need no `NEXT_PUBLIC_*`. The chat WebSocket
-   opens to Axum via `chatSocketUrl(ticket)` using a single-use ticket from `/api/chat/ws-ticket`.
+   same-origin relative paths are frozen-safe and need no `NEXT_PUBLIC_*`. Chat streams over
+   **SSE**, not a WebSocket, read with `fetch` (`features/chat/stream.ts`) so the status of a
+   refused stream is visible. It carries the session cookie like any other same-origin
+   request — there is no ticket (ADR-008 §7).
 2. **Auth belongs to Axum.** Sign-in is a full-page navigation to `githubLoginUrl()`
    (`/api/auth/github`). Axum runs the OAuth dance and sets an httpOnly session cookie;
    the browser sends it automatically on every `/api/*` call. The frontend never sees a token,
@@ -53,17 +57,22 @@ for any of them, you've drifted from the plan — the answer lives in Axum, not 
 3. **Where things go:**
    - Reusable, presentational, feature-agnostic UI → `components/`.
    - Feature-scoped components, hooks, and client logic → `features/<feature>/`.
-   - Browser fetch calls + auth/ws URL builders → `lib/api-client.ts` (hits `/api/*` only).
+   - Browser fetch calls + auth URL builders → `lib/api-client.ts` (hits `/api/*` only).
    - Shared wire/DTO types → `types/api.ts` (keep in sync with the Rust backend).
    - Pure formatting/util helpers → `lib/`.
 4. **Runtime-dynamic ids travel as query params, not route segments.** Export pre-renders one
    HTML file per route at build time; a `[id]` segment would require `generateStaticParams` over
-   ids we can't know then. So repo detail/chat are `repos/page.tsx` + `repos/chat/page.tsx` read
-   via `useSearchParams().get("id")` — wrapped in `<Suspense>` (required for `useSearchParams` in
-   export). Link as `/repos?id=…` and `/repos/chat?id=…`.
+   ids we can't know then. Read them with `useSearchParams().get("id")` wrapped in `<Suspense>`
+   (required for `useSearchParams` in export).
 5. **Client by default here — but keep pages thin.** Pages that read data or params are
-   `"use client"`. Static content (landing, login, layout) stays a Server Component so it's
+   `"use client"`. Static content (landing, layout) stays a Server Component so it's
    pre-rendered with no JS shipped. Push `"use client"` to the smallest island that needs it.
 6. **Deep-link/refresh recovery is the backend's job.** `trailingSlash: true` emits
    `route/index.html`; Axum's `ServeDir` falls back to `out/index.html` so a hard refresh on a
    client route doesn't 404. Don't try to solve routing recovery in Next.
+7. **The UI is conversational.** Actions are asked for in the prompt bar and answered inline as
+   reply blocks (`features/agent/types.ts`), not reached through pages and buttons. A button belongs
+   in a reply only where a prompt can't act — a navigation to GitHub — or to confirm something
+   costly; a typed "yes" or "no" answers that confirmation too, while it is the latest reply. Prompts are routed by the backend (`POST /api/chat/intents`, ADR-012) and the
+   result is acted on here. `features/agent/intents.ts` is the fallback when routing is slow
+   or down, and it alone answers "help". The `Intent`/`Block` types are the seam.

@@ -1,0 +1,233 @@
+{
+  "repository": "aarya626/NewsAIAgent",
+  "repository_id": 969579762,
+  "commit": "596497008cb1fec88107949f836e35d0ae4a21a3",
+  "note": "Labels are line ranges in that commit. A retrieved chunk counts as relevant when it overlaps a range, so the labels survive changes to chunking.",
+  "questions": [
+    {
+      "id": "sentiment-label",
+      "kind": "concept",
+      "question": "How does it decide whether an article is positive or negative?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/tools.py", "lines": [97, 113] }
+      ]
+    },
+    {
+      "id": "credibility-rule",
+      "kind": "concept",
+      "question": "How trustworthy is a news source judged to be?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/tools.py", "lines": [115, 129] }
+      ]
+    },
+    {
+      "id": "llm-choice",
+      "kind": "concept",
+      "question": "Which language model does the app use, and how creative is it set to be?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/agents.py", "lines": [11, 16] }
+      ]
+    },
+    {
+      "id": "run-order",
+      "kind": "concept",
+      "question": "In what order do the agents do their work?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/crew.py", "lines": [5, 9] }
+      ]
+    },
+    {
+      "id": "scraping",
+      "kind": "concept",
+      "question": "How are web pages scraped for the article text?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/tools.py", "lines": [33, 62] }
+      ]
+    },
+    {
+      "id": "secrets",
+      "kind": "concept",
+      "question": "Where do the API keys come from?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/agents.py", "lines": [7, 8] },
+        { "path": "crewgooglegemini/tools.py", "lines": [11, 14] }
+      ]
+    },
+    {
+      "id": "outputs",
+      "kind": "concept",
+      "question": "What files does the pipeline write its results to?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/tasks.py", "lines": [39, 39] },
+        { "path": "crewgooglegemini/tasks.py", "lines": [66, 66] },
+        { "path": "crewgooglegemini/tasks.py", "lines": [88, 88] }
+      ]
+    },
+    {
+      "id": "cli-topic",
+      "kind": "concept",
+      "question": "Where does the command-line version ask the user for a topic?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/main.py", "lines": [4, 9] },
+        { "path": "crewgooglegemini/crew.py", "lines": [11, 13] }
+      ]
+    },
+    {
+      "id": "web-ui",
+      "kind": "concept",
+      "question": "What does the web page show once an article is analysed?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "streamlit_main.py", "lines": [11, 29] }
+      ]
+    },
+    {
+      "id": "deps",
+      "kind": "concept",
+      "question": "Which Python packages does the project need?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "requirements.txt", "lines": [1, 7] },
+        { "path": "README.md", "lines": [21, 24] }
+      ]
+    },
+    {
+      "id": "crawl-limit",
+      "kind": "concept",
+      "question": "How much text is kept from each crawled article?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/tasks.py", "lines": [48, 48] }
+      ]
+    },
+    {
+      "id": "finding-sources",
+      "kind": "concept",
+      "question": "Which part searches the internet for news sources?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/agents.py", "lines": [18, 27] },
+        { "path": "crewgooglegemini/tools.py", "lines": [17, 17] }
+      ]
+    },
+    {
+      "id": "vader",
+      "kind": "identifier",
+      "question": "Where is SentimentIntensityAnalyzer used?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/tools.py", "lines": [9, 9] },
+        { "path": "crewgooglegemini/tools.py", "lines": [84, 113] }
+      ]
+    },
+    {
+      "id": "process-articles",
+      "kind": "identifier",
+      "question": "What does process_articles return?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/tools.py", "lines": [131, 157] }
+      ]
+    },
+    {
+      "id": "news-urls",
+      "kind": "identifier",
+      "question": "Which task writes news_urls.json?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/tasks.py", "lines": [21, 40] }
+      ]
+    },
+    {
+      "id": "tool1",
+      "kind": "identifier",
+      "question": "What is tool1?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/tools.py", "lines": [81, 81] },
+        { "path": "crewgooglegemini/tools.py", "lines": [20, 78] }
+      ]
+    },
+    {
+      "id": "business-standard",
+      "kind": "identifier",
+      "question": "What does business-standard do to the score?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/tools.py", "lines": [115, 129] }
+      ]
+    },
+    {
+      "id": "firecrawl-key",
+      "kind": "identifier",
+      "question": "Where is FIRECRAWL_API_KEY read?",
+      "earlier_questions": [],
+      "relevant": [
+        { "path": "crewgooglegemini/tools.py", "lines": [14, 14] }
+      ]
+    },
+    {
+      "id": "follow-sentiment",
+      "kind": "follow_up",
+      "question": "And what about the sentiment?",
+      "earlier_questions": [
+        "How is the credibility score calculated?"
+      ],
+      "relevant": [
+        { "path": "crewgooglegemini/tools.py", "lines": [97, 113] }
+      ]
+    },
+    {
+      "id": "follow-crawler-tool",
+      "kind": "follow_up",
+      "question": "Which tool does it use?",
+      "earlier_questions": [
+        "Which agent crawls the news websites?"
+      ],
+      "relevant": [
+        { "path": "crewgooglegemini/tools.py", "lines": [20, 81] }
+      ]
+    },
+    {
+      "id": "follow-research-agent",
+      "kind": "follow_up",
+      "question": "Which agent runs it?",
+      "earlier_questions": [
+        "What does the research task produce?"
+      ],
+      "relevant": [
+        { "path": "crewgooglegemini/agents.py", "lines": [18, 27] }
+      ]
+    },
+    {
+      "id": "follow-scrape-failure",
+      "kind": "follow_up",
+      "question": "What happens when a page fails to load?",
+      "earlier_questions": [
+        "How does the app scrape article pages?"
+      ],
+      "relevant": [
+        { "path": "crewgooglegemini/tools.py", "lines": [52, 54] }
+      ]
+    },
+    {
+      "id": "follow-temperature",
+      "kind": "follow_up",
+      "question": "Can I change its temperature without editing code?",
+      "earlier_questions": [
+        "Where is the LLM configured?"
+      ],
+      "relevant": [
+        { "path": "crewgooglegemini/agents.py", "lines": [11, 16] }
+      ]
+    }
+  ]
+}

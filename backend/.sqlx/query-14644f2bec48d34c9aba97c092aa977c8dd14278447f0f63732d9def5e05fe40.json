@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM conversations c\n        WHERE EXISTS (\n            SELECT 1 FROM conversation_repositories r\n            WHERE r.conversation_id = c.id\n              AND r.installation_id = $1\n              AND r.repository_id = $2\n        )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "14644f2bec48d34c9aba97c092aa977c8dd14278447f0f63732d9def5e05fe40"
+}

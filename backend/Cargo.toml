@@ -8,22 +8,50 @@ anyhow = "1.0.102"
 axum = { version = "0.8.9", features = ["macros"] }
 axum-extra = {version = "0.12.6", features = ["cookie"] }
 base64 = "0.23.0"
+bytes = "1.12.1"
 chrono = { version = "0.4.45", features = ["serde"] }
 deadpool-redis = "0.23.0"
 dotenvy = "0.15.7"
+flate2 = "1.1.11"
+hmac = "0.13.0"
+# RS256 for the GitHub App JWT. The crypto provider must be named explicitly:
+# both ring and aws-lc-rs are already in the tree via rustls, so nothing can
+# infer a process-level default. aws-lc-rs is the one rustls already builds here.
+jsonwebtoken = { version = "11.0.0", features = ["aws_lc_rs"] }
 qdrant-client = "1.18.0"
 rand = "0.10.2"
 reqwest = { version = "0.13.3", features = ["json","form", "rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 secrecy = "0.10.3"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
+sha2 = "0.11.0"
 sqlx = { version = "0.9.0", features = ["runtime-tokio", "tls-rustls", "postgres", "macros", "migrate", "uuid", "chrono"] }
+tar = "0.4.46"
+tempfile = "3.27.0"
 thiserror = "2.0.18"
 time = "0.3.55"
 tokio = { version = "1.52.3", features = ["full"] }
+tokio-stream = "0.1.19"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tree-sitter = "0.27.2"
+tree-sitter-c = "0.24.2"
+tree-sitter-cpp = "0.23.4"
+tree-sitter-go = "0.25.0"
+tree-sitter-java = "0.23.5"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-python = "0.25.0"
+tree-sitter-ruby = "0.23.1"
+tree-sitter-rust = "0.24.2"
+tree-sitter-typescript = "0.23.2"
 url = "2.5.8"
+uuid = { version = "1.24.0", features = ["v4", "v5", "serde"] }
+
+# Scores retrieval against eval/retrieval/*.json; its metric tests run with `cargo test`.
+[[example]]
+name = "retrieval_eval"
+test = true
 
 [lints.rust]
 unsafe_code = "forbid"

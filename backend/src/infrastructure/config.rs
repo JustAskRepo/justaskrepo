@@ -14,6 +14,7 @@ use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use secrecy::SecretString;
+use url::Url;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -45,13 +46,19 @@ pub struct AppConfig {
     pub gemini: GeminiConfig,
     pub github: GitHubAppConfig,
     pub session: SessionConfig,
+    pub rate_limit: RateLimitConfig,
+    pub events: EventBusConfig,
+    pub indexing: IndexingConfig,
+    pub chat: ChatConfig,
 }
 
 #[derive(Debug)]
 pub struct ServerConfig {
     pub bind_addr: SocketAddr,
     pub public_url: String,
+    pub public_origin: String,
     pub static_dir: PathBuf,
+    pub trusted_proxy_hops: u8,
 }
 
 #[derive(Debug)]
@@ -78,18 +85,84 @@ pub struct QdrantConfig {
 pub struct GeminiConfig {
     pub api_key: SecretString,
     pub chat_model: String,
+    /// `thinkingLevel` for answers, for models that think. Unset sends none,
+    /// which suits the default `flash-lite` (first token in about 2 s). On
+    /// `gemini-3.5-flash`, `minimal` still measured 5–28 s and `low` more.
+    pub chat_thinking_level: Option<String>,
     pub embedding_model: String,
 }
 
 #[derive(Debug)]
 pub struct GitHubAppConfig {
     pub app_id: u64,
+    /// The App's URL slug — the last path segment of its GitHub page. The
+    /// install link is built from it, and unlike `app_id` it cannot be derived
+    /// from anything else we hold.
+    pub app_slug: String,
     pub client_id: String,
     pub client_secret: SecretString,
     pub private_key_pem: SecretString,
     pub webhook_secret: SecretString,
 
     pub redirect_uri: String,
+}
+
+#[derive(Debug)]
+pub struct RateLimitConfig {
+    pub auth_max_requests: u32,
+    pub auth_window: Duration,
+    /// Questions per user per window. Each one costs an embedding and a
+    /// generation, so this is a spend limit as much as an abuse limit.
+    pub chat_max_requests: u32,
+    pub chat_window: Duration,
+    /// Deliberate refreshes (`?refresh=1`) per user per window. Each asks
+    /// GitHub about every indexed repository the user can see; past the limit
+    /// the list is still served, from what was last checked.
+    pub refresh_max_requests: u32,
+    pub refresh_window: Duration,
+}
+
+#[derive(Debug)]
+pub struct EventBusConfig {
+    /// Events one channel holds for a listener still working through the last
+    /// one. Per event type, not shared (ADR-004).
+    pub channel_capacity: usize,
+}
+
+#[derive(Debug)]
+pub struct IndexingConfig {
+    /// Concurrent jobs in this process (ADR-010 decision 5).
+    pub workers: usize,
+    pub poll_interval: Duration,
+    /// A running job whose heartbeat is older than this is presumed dead and
+    /// re-queued.
+    pub stale_after: Duration,
+    /// Must match the Qdrant collection's vector size; changing it means a new
+    /// collection, so it is fixed at startup rather than read per call.
+    pub embedding_dimensions: u64,
+    /// Estimated tokens per embedding request. Gemini limits tokens a minute
+    /// by tier (30k on the free tier); a batch over that is refused every time.
+    pub embedding_batch_tokens: usize,
+    pub max_file_bytes: u64,
+    /// Upper bound on chunks per repository — the embedding bill for one job.
+    pub max_chunks: usize,
+    /// How often the sweep asks GitHub where each indexed branch is. Push
+    /// webhooks report moves at once; this catches the ones that never arrive.
+    pub head_check_interval: Duration,
+    /// An index set to follow its branch is re-indexed once the branch has
+    /// been quiet this long after moving, so a burst of pushes is one job...
+    pub auto_reindex_quiet: Duration,
+    /// ...or once it has been behind this long, if the branch is never quiet.
+    pub auto_reindex_max_wait: Duration,
+}
+
+#[derive(Debug)]
+pub struct ChatConfig {
+    /// Earlier messages sent with each question, so follow-ups make sense.
+    pub history_messages: usize,
+    /// Chunks retrieved per question.
+    pub max_sources: usize,
+    pub max_question_chars: usize,
 }
 
 #[derive(Debug)]
@@ -107,15 +180,18 @@ impl AppConfig {
             .trim_end_matches('/')
             .to_owned();
         let bind_addr = parsed_or("BIND_ADDR", "0.0.0.0:8080")?;
+        let public_origin = origin_of(&public_url)?;
         let redirect_uri = format!("{public_url}/api/auth/github/callback");
 
         let config = Self {
             server: ServerConfig {
                 bind_addr,
                 public_url,
+                public_origin,
                 static_dir: optional("STATIC_DIR")
                     .unwrap_or_else(|| "../frontend/out".to_owned())
                     .into(),
+                trusted_proxy_hops: parsed_or("TRUSTED_PROXY_HOPS", "0")?,
             },
             database: DatabaseConfig {
                 url: secret("DATABASE_URL")?,
@@ -135,12 +211,15 @@ impl AppConfig {
             gemini: GeminiConfig {
                 api_key: secret("GEMINI_API_KEY")?,
                 chat_model: optional("GEMINI_CHAT_MODEL")
-                    .unwrap_or_else(|| "gemini-2.5-flash".to_owned()),
+                    .unwrap_or_else(|| "gemini-3.5-flash-lite".to_owned()),
+                chat_thinking_level: optional("GEMINI_CHAT_THINKING_LEVEL")
+                    .filter(|level| !level.trim().is_empty()),
                 embedding_model: optional("GEMINI_EMBEDDING_MODEL")
                     .unwrap_or_else(|| "gemini-embedding-001".to_owned()),
             },
             github: GitHubAppConfig {
                 app_id: parsed("GITHUB_APP_ID")?,
+                app_slug: required("GITHUB_APP_SLUG")?,
                 client_id: required("GITHUB_CLIENT_ID")?,
                 client_secret: secret("GITHUB_CLIENT_SECRET")?,
                 private_key_pem: load_private_key()?,
@@ -153,6 +232,34 @@ impl AppConfig {
                 absolute_ttl: days_or("SESSION_ABSOLUTE_TTL_DAYS", "30")?,
                 idle_ttl: days_or("SESSION_IDLE_TTL_DAYS", "7")?,
                 refresh_threshold: seconds_or("SESSION_REFRESH_THRESHOLD_SECS", "300")?,
+            },
+            rate_limit: RateLimitConfig {
+                auth_max_requests: parsed_or("AUTH_RATE_LIMIT_MAX_REQUESTS", "20")?,
+                auth_window: seconds_or("AUTH_RATE_LIMIT_WINDOW_SECS", "60")?,
+                chat_max_requests: parsed_or("CHAT_RATE_LIMIT_MAX_REQUESTS", "20")?,
+                chat_window: seconds_or("CHAT_RATE_LIMIT_WINDOW_SECS", "60")?,
+                refresh_max_requests: parsed_or("REFRESH_RATE_LIMIT_MAX_REQUESTS", "6")?,
+                refresh_window: seconds_or("REFRESH_RATE_LIMIT_WINDOW_SECS", "60")?,
+            },
+            events: EventBusConfig {
+                channel_capacity: parsed_or("EVENT_BUS_CHANNEL_CAPACITY", "256")?,
+            },
+            indexing: IndexingConfig {
+                workers: parsed_or("INDEXING_WORKERS", "2")?,
+                poll_interval: seconds_or("INDEXING_POLL_INTERVAL_SECS", "3")?,
+                stale_after: seconds_or("INDEXING_STALE_AFTER_SECS", "600")?,
+                embedding_dimensions: parsed_or("GEMINI_EMBEDDING_DIMENSIONS", "768")?,
+                embedding_batch_tokens: parsed_or("GEMINI_EMBEDDING_BATCH_TOKENS", "20000")?,
+                max_file_bytes: parsed_or("INDEXING_MAX_FILE_BYTES", "524288")?,
+                max_chunks: parsed_or("INDEXING_MAX_CHUNKS", "15000")?,
+                head_check_interval: seconds_or("INDEXING_HEAD_CHECK_INTERVAL_SECS", "1800")?,
+                auto_reindex_quiet: seconds_or("INDEXING_AUTO_REINDEX_QUIET_SECS", "300")?,
+                auto_reindex_max_wait: seconds_or("INDEXING_AUTO_REINDEX_MAX_WAIT_SECS", "3600")?,
+            },
+            chat: ChatConfig {
+                history_messages: parsed_or("CHAT_HISTORY_MESSAGES", "8")?,
+                max_sources: parsed_or("CHAT_MAX_SOURCES", "8")?,
+                max_question_chars: parsed_or("CHAT_MAX_QUESTION_CHARS", "4000")?,
             },
         };
 
@@ -177,6 +284,134 @@ impl AppConfig {
             ));
         }
 
+        if self.rate_limit.auth_max_requests == 0 {
+            return Err(ConfigError::Inconsistent(
+                "AUTH_RATE_LIMIT_MAX_REQUESTS is 0, which refuses every login. To \
+                 effectively disable the limit, set a large number — 0 is a typo, \
+                 not a switch."
+                    .to_owned(),
+            ));
+        }
+
+        if self.rate_limit.auth_window.is_zero() {
+            return Err(ConfigError::Inconsistent(
+                "AUTH_RATE_LIMIT_WINDOW_SECS is 0; a window with no duration never \
+                 refills the budget"
+                    .to_owned(),
+            ));
+        }
+
+        if self.events.channel_capacity == 0 {
+            return Err(ConfigError::Inconsistent(
+                "EVENT_BUS_CHANNEL_CAPACITY is 0; a channel that buffers nothing \
+                 makes every listener lag on every event it does not read \
+                 instantly. 0 is a typo, not a switch."
+                    .to_owned(),
+            ));
+        }
+
+        if self.rate_limit.chat_max_requests == 0 || self.rate_limit.chat_window.is_zero() {
+            return Err(ConfigError::Inconsistent(
+                "CHAT_RATE_LIMIT_MAX_REQUESTS and CHAT_RATE_LIMIT_WINDOW_SECS must both \
+                 be above 0; either at 0 refuses every question"
+                    .to_owned(),
+            ));
+        }
+
+        if self.rate_limit.refresh_max_requests == 0 || self.rate_limit.refresh_window.is_zero() {
+            return Err(ConfigError::Inconsistent(
+                "REFRESH_RATE_LIMIT_MAX_REQUESTS and REFRESH_RATE_LIMIT_WINDOW_SECS must both \
+                 be above 0; either at 0 means no refresh ever reaches GitHub"
+                    .to_owned(),
+            ));
+        }
+
+        if self.chat.max_sources == 0 || self.chat.max_question_chars == 0 {
+            return Err(ConfigError::Inconsistent(
+                "CHAT_MAX_SOURCES and CHAT_MAX_QUESTION_CHARS must be above 0".to_owned(),
+            ));
+        }
+
+        if self.indexing.poll_interval.is_zero() || self.indexing.poll_interval.as_secs() > 60 {
+            return Err(ConfigError::Inconsistent(format!(
+                "INDEXING_POLL_INTERVAL_SECS is {}s; it must be 1 to 60. At 0 idle workers \
+                 query Postgres in a busy loop, and past a minute a queued job waits that long",
+                self.indexing.poll_interval.as_secs()
+            )));
+        }
+
+        if self.indexing.stale_after.as_secs() < 60 {
+            return Err(ConfigError::Inconsistent(format!(
+                "INDEXING_STALE_AFTER_SECS is {}s; under a minute, a job busy downloading or \
+                 embedding between heartbeats is presumed dead and run twice",
+                self.indexing.stale_after.as_secs()
+            )));
+        }
+
+        if self.indexing.max_file_bytes == 0
+            || self.indexing.max_chunks == 0
+            || self.indexing.embedding_batch_tokens == 0
+        {
+            return Err(ConfigError::Inconsistent(
+                "INDEXING_MAX_FILE_BYTES, INDEXING_MAX_CHUNKS and GEMINI_EMBEDDING_BATCH_TOKENS \
+                 must be above 0; at 0 every repository indexes to nothing or fails. 0 is a \
+                 typo, not a switch."
+                    .to_owned(),
+            ));
+        }
+
+        if self.indexing.head_check_interval.as_secs() < 60 {
+            return Err(ConfigError::Inconsistent(
+                "INDEXING_HEAD_CHECK_INTERVAL_SECS is under 60; that is a GitHub request per \
+                 indexed repository every few seconds"
+                    .to_owned(),
+            ));
+        }
+
+        let (quiet, max_wait) = (
+            self.indexing.auto_reindex_quiet,
+            self.indexing.auto_reindex_max_wait,
+        );
+        if quiet.as_secs() < 60 || max_wait < quiet {
+            return Err(ConfigError::Inconsistent(format!(
+                "INDEXING_AUTO_REINDEX_QUIET_SECS is {}s and INDEXING_AUTO_REINDEX_MAX_WAIT_SECS \
+                 is {}s; the quiet window must be at least 60s, or every push starts a job, \
+                 and the longest wait no shorter than it",
+                quiet.as_secs(),
+                max_wait.as_secs()
+            )));
+        }
+
+        if self.indexing.workers == 0 {
+            return Err(ConfigError::Inconsistent(
+                "INDEXING_WORKERS is 0; queued jobs would never run. 0 is a typo, \
+                 not a switch."
+                    .to_owned(),
+            ));
+        }
+
+        if !matches!(self.indexing.embedding_dimensions, 128..=3072) {
+            return Err(ConfigError::Inconsistent(format!(
+                "GEMINI_EMBEDDING_DIMENSIONS is {}; Gemini embeddings support 128 to 3072",
+                self.indexing.embedding_dimensions
+            )));
+        }
+
+        if !self
+            .github
+            .app_slug
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        {
+            return Err(ConfigError::Inconsistent(format!(
+                "GITHUB_APP_SLUG is {:?}, which is not a bare slug. It is the last \
+                 path segment of the App's GitHub page — `justaskrepo`, not the \
+                 whole URL. A slug with a slash in it builds an install link that \
+                 points somewhere else entirely.",
+                self.github.app_slug
+            )));
+        }
+
         let secure_origin = self.server.public_url.starts_with("https://")
             || self.server.public_url.starts_with("http://localhost")
             || self.server.public_url.starts_with("http://127.0.0.1");
@@ -192,6 +427,21 @@ impl AppConfig {
 
         Ok(())
     }
+}
+
+fn origin_of(public_url: &str) -> Result<String, ConfigError> {
+    let url = Url::parse(public_url)
+        .map_err(|e| ConfigError::invalid("PUBLIC_URL", format!("not a valid URL: {e}")))?;
+
+    let origin = url.origin();
+    if !origin.is_tuple() {
+        return Err(ConfigError::invalid(
+            "PUBLIC_URL",
+            format!("{public_url} has no comparable origin; use an http(s) URL"),
+        ));
+    }
+
+    Ok(origin.ascii_serialization())
 }
 
 fn load_private_key() -> Result<SecretString, ConfigError> {

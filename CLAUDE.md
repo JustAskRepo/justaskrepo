@@ -7,7 +7,7 @@
 
 ## Project Summary
 
-JustAskRepo is a Rust backend (FastAPI being migrated to Rust) + Next.js 16 frontend.
+JustAskRepo is a Rust backend + Next.js 16 frontend (a static export served as a client-side app).
 Backend: Rust, Axum, SQLx (Postgres), Qdrant, Gemini API, GitHub App.
 Frontend: Next.js 16, TypeScript.
 
@@ -42,7 +42,7 @@ use crate::modules::indexing::api::{GetIndexStatusQuery, handle_get_index_status
 
 ### 2. Module Structure
 Every module MUST have all four layers. Never skip a layer even if it's currently empty:
-```
+```text
 modules/<name>/
 ├── mod.rs          # re-exports from api.rs only
 ├── api.rs          # pub Commands, Queries, handler functions
@@ -86,7 +86,7 @@ pub(super)    // application/ accessing domain/ within same module
 ## When Adding a New Module
 
 1. **Copy `backend/MODULE_TEMPLATE/`** to `backend/src/modules/<new_name>/`
-2. **Register in `main.rs`**: add the module's event subscriptions and HTTP routes
+2. **Register it**: the module's `subscribe` in `main.rs`, and its HTTP routes in `infrastructure/http/routes/`
 3. **Update `backend/ARCHITECTURE.md`**: add the module to the module table with its owned data, emitted events, and subscriptions. Document the public surface in `api.rs` doc comments — `api.rs` is the source of truth for the contract, not a copy in an ADR.
 4. **Create an ADR only if the module embodies a non-obvious decision** — an auth model, a storage choice, a boundary that had a real alternative worth recording (e.g. sessions-in-Valkey vs. JWTs; auth as a module vs. middleware). A module's *mere existence* is not ADR-worthy; a self-justifying module (it obviously had to exist) needs no ADR. See ADR-005 Layer 3.
 
@@ -106,14 +106,14 @@ Before writing code:
 
 Any change to a module's `api.rs` that modifies public types or removes/renames handlers:
 1. Must be accompanied by an ADR update or new ADR
-2. Must update all callers (HTTP routes in `main.rs`, other modules' event handlers)
+2. Must update all callers (HTTP routes in `infrastructure/http/routes/`, other modules' event handlers)
 
 ---
 
 ## What Belongs Where
 
 | Thing | Where it goes |
-|---|---|
+| --- | --- |
 | New ID type (e.g., `ChunkId`) | `shared_kernel/types.rs` |
 | New error variant | `shared_kernel/error.rs` |
 | Business rule / invariant | `modules/<name>/domain/` |
@@ -122,7 +122,7 @@ Any change to a module's `api.rs` that modifies public types or removes/renames 
 | External API call (Gemini, GitHub) | `modules/<name>/infrastructure/<client>.rs` |
 | Domain event definition | `modules/<name>/domain/events.rs` |
 | Event handler (reaction to another module's event) | `modules/<name>/application/events/` |
-| HTTP route handler | `main.rs` (thin, just calls api.rs handler) |
+| HTTP route handler | `infrastructure/http/routes/<area>.rs` (thin, just calls api.rs handlers) |
 
 ---
 
@@ -153,7 +153,7 @@ If asked to do any of the following, decline and suggest the correct approach:
 ## Helpful Context
 
 - Monorepo: `backend/` (Rust), `frontend/` (Next.js 16)
-- Auth: GitHub OAuth on frontend (flow not yet implemented — no auth library currently installed); GitHub App installation tokens on backend
+- Auth: GitHub OAuth run entirely by Axum, which sets an httpOnly session cookie (ADR-008); the frontend has no auth library and sees no token. GitHub App installation tokens for repository access
 - Vector DB: Qdrant (self-hosted or cloud) — accessed only from `indexing` module's infrastructure layer
 - Chunking: Tree-sitter for code-aware chunking — only in `indexing` module
 - LLM: Gemini API — only in `chat` module's infrastructure layer

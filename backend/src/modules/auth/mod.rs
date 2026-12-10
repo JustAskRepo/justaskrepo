@@ -1,4 +1,4 @@
-// <module_name>/mod.rs
+// auth/mod.rs
 //
 // This file is the module boundary.
 // It ONLY re-exports items declared in api.rs.

@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT ri.repository_id, ri.commit_sha, ri.head_sha, ri.indexed_at, ri.auto_reindex,\n            j.git_ref\n        FROM repository_index ri\n        JOIN index_jobs j ON j.id = ri.current_job_id\n        WHERE ri.repository_id = ANY($1)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repository_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "repository_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "commit_sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "commit_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "head_sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "head_sha"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "indexed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "indexed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "auto_reindex",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "repository_index",
+            "name": "auto_reindex"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "git_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "index_jobs",
+            "name": "git_ref"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bfcabc1e3b90a22def9ac26614ecf5d0c78cbb49a10f92c556e642367c4bbc94"
+}

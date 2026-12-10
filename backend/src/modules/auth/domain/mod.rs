@@ -1,4 +1,4 @@
-// <module_name>/domain/mod.rs
+// auth/domain/mod.rs
 //
 // Pure domain logic. No async. No I/O. No framework dependencies.
 // Contains: entities, value objects, domain events, domain rules/invariants.
@@ -10,3 +10,4 @@ pub(super) mod events;
 pub(super) mod github_profile;
 pub(super) mod random_token;
 pub(super) mod session;
+pub(super) mod user;
